@@ -10,7 +10,7 @@
   - 入力欄: **prompt_toolkit**（3.0 系）。枠付きの複数行の入力、補完のメニュー、下の案内の行
   - 表示: **Rich**（14〜15 系）。Markdown、コードの色付け、差分、生成中の表示（`Live`）
   - Textual は使わない。画面全体を切り替える形で、Windows では前の表示を残す形（inline）が使えないため
-- スレッドは使わない。Playwright の同期 API はメインのスレッドから呼ぶ
+- Playwright の同期 API はメインのスレッドから呼ぶ。入力欄と確認（prompt_toolkit）だけは、別のスレッドで動かして終わるのを待つ（`Application.run(in_thread=True)`）。Playwright がメインのスレッドに asyncio のループを持っているため、同じスレッドでは prompt_toolkit が動かない（組織の PC で、ブラウザを開いた後の確認が `RuntimeError` になった）。2 つが同時に動くことはない
   - 入力を待つのは、手が空いている間だけ。生成中は入力欄を出さない（先に次の入力を打っておく機能は作らない）
   - 生成中は、メインのスレッドでドライバを見に行く合間に、表示を書き換えてキーを読む
 - 使うターミナルは Windows Terminal（組織の PC。PoC-9）。古いコンソールの窓でも、VT の処理が有効にできれば同じに動く（Rich と prompt_toolkit が自分で判定する）

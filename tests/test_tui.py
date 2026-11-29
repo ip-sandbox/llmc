@@ -539,3 +539,30 @@ def test_chat_rules_do_not_offer_read_ranges():
     from llmc.protocol import rules
     t = rules.text("chat", long=True)
     assert "LLMC-READ" in t and "grep=" not in t and "head=N" not in t
+
+
+def test_input_works_while_playwright_loop_is_running(ws):
+    """Playwright の同期 API はメインのスレッドに asyncio のループを持つ。その間も入力欄と確認が動くこと
+    （組織の PC で、ブラウザを開いた後の確認が RuntimeError になった）。"""
+    from playwright.sync_api import sync_playwright
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    from llmc.tui.input import InputBox
+
+    box = InputBox(ws, S.COMMANDS)
+
+    def run(fn, keys):
+        with create_pipe_input() as inp:
+            inp.send_text(keys)
+            with create_app_session(input=inp, output=DummyOutput()):
+                return fn()
+    pw = sync_playwright().start()
+    try:
+        assert run(lambda: box.choose("書き出しますか？", [("y", "はい"), ("n", "いいえ")]), "y") == "y"
+        assert run(lambda: box.read("状態"), "abc\ndef\r") == "abc\ndef"
+        with pytest.raises(KeyboardInterrupt):
+            run(lambda: box.read("状態"), "\x03")
+    finally:
+        pw.stop()

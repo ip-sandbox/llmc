@@ -26,6 +26,13 @@ STYLE = Style.from_dict({"hint": "#888888", "status": "#888888 reverse", "frame.
                          "choice": "bold"})
 
 
+def _run(app: Application):
+    """別のスレッドで動かし、終わるのを待つ。Playwright の同期 API がメインのスレッドに asyncio のループを
+    持っているので、同じスレッドでは prompt_toolkit が動かない（asyncio.run() cannot be called from a running
+    event loop）。Playwright を呼ぶのは、これまでどおりメインのスレッドだけ。Ctrl+C などの例外は、そのまま返る。"""
+    return app.run(in_thread=True)
+
+
 def flush_typeahead() -> None:
     """待ちの間に打たれたキーを捨てる。生成中や取り出しの間に打った y が、書き出しの確認の答えにならないように。"""
     import sys
@@ -161,7 +168,7 @@ class InputBox:
                                             content=CompletionsMenu(max_height=8, scroll_offset=1))])
         app = Application(layout=Layout(body, focused_element=ta), key_bindings=kb, style=STYLE,
                           full_screen=False, erase_when_done=True, mouse_support=False)
-        return app.run()
+        return _run(app)
 
     def choose(self, message: str, choices: list[tuple[str, str]], default: str = "n") -> str:
         """1 つのキーで選ばせる（書き出しの確認など）。Ctrl+C と Esc は default。"""
@@ -177,7 +184,7 @@ class InputBox:
         text[-1] = ("", text[-1][1].rstrip(" ·"))
         app = Application(layout=Layout(Window(FormattedTextControl(text), height=1)), key_bindings=kb, style=STYLE,
                           full_screen=False, erase_when_done=False)
-        return app.run()
+        return _run(app)
 
     def line(self, message: str) -> str:
         """1 行だけ読む（/resume の番号など）。Ctrl+C は空。"""
@@ -191,4 +198,4 @@ class InputBox:
 
         kb.add("c-c")(lambda e: e.app.exit(result=""))
         app = Application(layout=Layout(ta), key_bindings=kb, style=STYLE, full_screen=False, erase_when_done=False)
-        return app.run()
+        return _run(app)
