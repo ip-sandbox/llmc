@@ -78,7 +78,8 @@ GOAL = ("架空のサービスの設定 config/app.yaml を調整し、ベンチ
 
 
 def bench(ws: Path) -> dict:
-    p = subprocess.run([sys.executable, str(ws / "bench.py"), str(ws / CFG)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    p = subprocess.run([sys.executable, "-X", "utf8", str(ws / "bench.py"), str(ws / CFG)], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=30)  # 子の出力を UTF-8 にし、読めない文字で落とさない
     m = re.search(r"throughput=([0-9.]+)", p.stdout)
     return {"exit": p.returncode, "ok": p.returncode == 0 and "RESULT: ok" in p.stdout,
             "tp": float(m.group(1)) if m else None, "out": p.stdout.strip()[-200:]}
