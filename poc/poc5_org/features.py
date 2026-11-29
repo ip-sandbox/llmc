@@ -170,6 +170,19 @@ def open_attach_menu(page) -> dict:
         res["chooser_on_button"] = False
     page.wait_for_timeout(1200)
     res.update(page.evaluate(MENU_JS))
+    if res.get("file_inputs", 0) == 0 and not res["chooser_on_button"]:
+        # メニューの項目を押して、ファイルの選択の画面を受け取れるか（何も選ばない。OS のダイアログは開かない）
+        item, role = find_upload_item(page)
+        res["upload_item_role"] = role
+        if item is not None:
+            try:
+                with page.expect_file_chooser(timeout=10000):
+                    item.click(timeout=5000)
+                res["chooser_on_item"] = True
+            except Exception as e:  # noqa: BLE001
+                res["chooser_on_item"] = False
+                res["chooser_error"] = type(e).__name__
+            res["file_inputs_after_item"] = page.locator("input[type=file]").count()
     page.keyboard.press("Escape")
     return res
 
@@ -270,7 +283,18 @@ def c_mask(a, rep):
 
 
 ATTACH_BTN = re.compile(r"添付|アップロード|ファイル|Attach|Upload|Add content|コンテンツの追加|^追加$|^\+$", re.I)
-UPLOAD_ITEM = re.compile(r"アップロード|このデバイス|デバイスから|コンピューター|ファイル|Upload|this device|from device|computer|File", re.I)
+# 押す項目の候補。上から順に探す（組織版は「画像とファイルのアップロード」、個人版は「ファイルのアップロード」。PoC-5）
+UPLOAD_ITEMS = [re.compile(r"アップロード|Upload", re.I), re.compile(r"このデバイス|デバイスから|コンピューター|this device|from device|computer", re.I),
+                re.compile(r"ファイル|File", re.I)]
+
+
+def find_upload_item(page):
+    for rx in UPLOAD_ITEMS:
+        for role in ("menuitem", "option", "button"):
+            item = page.get_by_role(role, name=rx)
+            if item.count() > 0:
+                return item.first, role
+    return None, None
 
 
 def attach_by_chooser(page, path: Path) -> str:
@@ -289,13 +313,12 @@ def attach_by_chooser(page, path: Path) -> str:
         page.locator("input[type=file]").first.set_input_files(str(path))
         page.keyboard.press("Escape")
         return "input(メニューの後)"
-    for role in ("menuitem", "option", "button"):
-        item = page.get_by_role(role, name=UPLOAD_ITEM)
-        if item.count() > 0:
-            with page.expect_file_chooser(timeout=10000) as fc:
-                item.first.click(timeout=5000)
-            fc.value.set_files(str(path))
-            return f"chooser(メニューの {role})"
+    item, role = find_upload_item(page)
+    if item is not None:
+        with page.expect_file_chooser(timeout=10000) as fc:
+            item.click(timeout=5000)
+        fc.value.set_files(str(path))
+        return f"chooser(メニューの {role})"
     raise RuntimeError("添付の入口が見つからない（probe の結果のボタンの名前を確かめる）")
 
 
