@@ -1,0 +1,94 @@
+"""設定（spec-security 5.2）とサイト別プロファイル（spec-browser-driver 3.2）の読み込み。"""
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
+
+import yaml
+
+from .errors import NotAllowed, UsageError
+from .paths import Paths
+
+DEFAULTS = {
+    "default_site": "copilot-m365",
+    "security": {
+        "allowed_sites": ["copilot-m365"],
+        "allow_attach": False,
+        "allow_download": False,
+        "secret_files_allow": [],
+    },
+    "limits": {"sends_per_hour": None, "sends_per_day": None},
+    "io": {"output_encoding": None, "input_encoding": None},
+    "auth": {"recheck_idle_min": 60},
+    "runtime": {"prevent_sleep": False},
+}
+# config.yaml からだけ変えられるキー（spec-security 5.2）
+SECURITY_KEYS = ("security", "convert.python")
+# サイト別プロファイルの上書きで変えられない項目（spec-security 6 章）
+LOCKED_PROFILE_KEYS = ("browser", "site", "url", "automation")  # url を変えると allowed_sites を回り込めるため
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def _load_yaml(p: Path) -> dict:
+    try:
+        d = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except yaml.YAMLError as e:
+        raise UsageError(f"{p.name} を読めません: {e}") from None
+    if d is None:
+        return {}
+    if not isinstance(d, dict):
+        raise UsageError(f"{p.name} の形が違います（キーと値の組にしてください）")
+    return d
+
+
+@dataclass
+class Config:
+    data: dict
+    paths: Paths
+
+    @classmethod
+    def load(cls, paths: Paths | None = None) -> "Config":
+        paths = paths or Paths.default()
+        user = _load_yaml(paths.config) if paths.config.exists() else {}
+        return cls(_merge(DEFAULTS, user), paths)
+
+    def get(self, dotted: str, default=None):
+        cur = self.data
+        for k in dotted.split("."):
+            if not isinstance(cur, dict) or k not in cur:
+                return default
+            cur = cur[k]
+        return cur
+
+    def check_site_allowed(self, site: str) -> None:
+        if site not in (self.get("security.allowed_sites") or []):
+            raise NotAllowed(f"サイト {site} は config.yaml の security.allowed_sites で許していません"
+                             "（個人版に会社のデータを送らないため。spec-security 9.2）")
+
+
+def load_profile(site: str, paths: Paths) -> dict:
+    """同梱の既定に、%LOCALAPPDATA%\\llmc\\sites\\<site>.yaml を重ねる。"""
+    try:
+        base_text = resources.files("llmc.sites").joinpath(f"{site}.yaml").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise UsageError(f"サイト {site} のプロファイルがありません") from None
+    base = yaml.safe_load(base_text)
+    over_p = paths.sites / f"{site}.yaml"
+    if over_p.exists():
+        over = _load_yaml(over_p)
+        for k in LOCKED_PROFILE_KEYS:
+            if k in over:
+                raise UsageError(f"{over_p.name} では {k} を変えられません（spec-security 6 章）")
+        base = _merge(base, over)
+    return base

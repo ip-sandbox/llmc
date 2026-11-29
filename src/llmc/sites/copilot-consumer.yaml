@@ -1,0 +1,10 @@
+# 個人版（一般向けの Copilot）。config.yaml の security.allowed_sites に足したときだけ使える（spec-security 9.2）。
+# 自動の送信は断られるので、人が送信する方式（M6）で使う。
+profile_version: 1
+site: copilot-consumer
+display_name: Microsoft Copilot（個人版）
+url: https://copilot.microsoft.com
+automation: manual
+limits:
+  max_input_chars: 60000
+  max_output_chars: 7000
