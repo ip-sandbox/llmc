@@ -258,6 +258,28 @@ $env:POC_URL = "https://m365.cloud.microsoft/chat"
 
 - 個人版の 1 日の上限に注意。足りなければ `--rounds 5` で減らせる
 
+## PoC-5: 組織版の機能（plan 5.6 の 7。組織版の社内 PC で）
+
+送る内容はすべて架空。レポートには、決まった文言に一致したボタンの名前、リンクの形（blob・SharePoint などの種類だけ。ホスト名は書かない）、数と真偽だけを書く。
+
+```powershell
+# 送信しない
+.\.venv\Scripts\python.exe poc5_orgeatures.py probe --url $env:POC_URL        # (b) 職場 / Web の表示、(d) 添付の入口、(e) エージェントの入口
+.\.venv\Scripts\python.exe poc5_orgeatures.py limit-snap --url $env:POC_URL   # (a) 利用の上限に達したときにだけ実行（通知の文言を記録）
+# 送信 1 回ずつ
+.\.venv\Scripts\python.exe poc5_orgeatures.py stop --url $env:POC_URL         # (c) 長い回答を停止ボタンで止め、その後のコピーの形
+.\.venv\Scripts\python.exe poc5_orgeatures.py mask --url $env:POC_URL         # (f) @@LLMC-MASK-0001@@ がそのまま書き返されるか
+.\.venv\Scripts\python.exe poc5_orgeatures.py attach --url $env:POC_URL       # (d) 架空の CSV（1,000 行）を添付し、先頭・中ほど・末尾の合言葉を読めるか
+.\.venv\Scripts\python.exe poc5_orgeatures.py file --url $env:POC_URL         # (d) .xlsx を作らせ、リンクの形と、押さずに取り出せるか
+```
+
+- `attach` で添付したファイルは、利用者の OneDrive にコピーされることがある。架空のデータだけを使う。気になる場合は、後で OneDrive の「Microsoft Copilot Chat Files」などのフォルダから消す
+- `attach` の行数と拡張子: `--rows 3000`、`--ext txt`
+- `file` は既定ではリンクを押さない（blob: のリンクで Edge が落ちた報告があるため）。取り出せなかったときだけ、`file --url $env:POC_URL --click` で押して受け取る（新しい会話になるので、送信がもう 1 回要る）
+- `limit-snap` は、画面に通知の文言を表示してからレポートに書く。社内の情報が入っていたら、貼る前に消す
+- (e) エージェントビルダーは手で確かめる: エージェントを作れるか、作成の画面に「コード インタープリター」（コードの実行）を有効にする項目があるか、作ったエージェントを llmc の URL から開けるか（URL の形だけを書く）
+- 生データ（回答の全文、取り出したファイル）は `out\poc5\`。貼らない
+
 ## PoC-8: ウィンドウ・ロック・ログイン（plan 5.6 の 5。組織版の社内 PC で）
 
 v1 はデーモンを作らない（plan 前提 19）、RDP では使わない（前提 20）と決めたので、確かめることを絞った。`git pull` の後、poc フォルダで実行する。送信は (b) の `send` だけ（1 回ごとに架空の短い依頼を 1 つ）。記録に本文・画面の文字は残らない。
