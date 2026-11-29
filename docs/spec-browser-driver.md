@@ -133,7 +133,7 @@ selectors:
 
 mode:
   # 送信の前に、サイトのモードが期待どおりかを確かめる（Copilot の「職場」と「Web」の切り替えなど）
-  required: null           # 例: {indicator_text: "/職場|Work/"}。一致しなければ送信しない（ModeMismatch）
+  required: null           # 例: {indicator_text: "/職場|Work/"}。一致しなければ送信しない（ModeMismatch）。利用者の組織版には切り替えが無い（PoC-5、2026-11-29）ので null のまま。切り替えのあるテナントのために仕組みは残す
 
 input:
   modes: [paste_text]                         # 確認済み。貼り付けイベントでテキストを入れる。読み戻しが一致しなければ InputRejected（自動では他の方式に切り替えない）

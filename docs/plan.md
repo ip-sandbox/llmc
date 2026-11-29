@@ -90,7 +90,7 @@
 | H-16 | リパースタグで、ジャンクション・シンボリックリンクと OneDrive のファイルを見分けられる | PoC-4 | spec-file-protocol 8.4 |
 | H-17 | 末尾のドットの切り詰めと 8.3 形式の短い名前が、実際の PC で起きる | PoC-4 | spec-file-protocol 8.2 |
 | H-18 | 添付・ダウンロード・コードインタープリター・エージェントビルダーが使える | PoC-5 | spec-convert、spec-agent |
-| H-19 | 組織の Copilot の「職場 / Web」の切り替えを画面で確かめられる | PoC-1b / 2b | spec-browser-driver |
+| H-19 | 組織の Copilot の「職場 / Web」の切り替えを画面で確かめられる → **利用者の組織版には切り替えが無い**（PoC-5、2026-11-29）。`mode.required` は既定の null のまま | PoC-1b / 2b | spec-browser-driver |
 
 結果の要約（2026-11-28。詳細は docs/poc-findings.md）
 
