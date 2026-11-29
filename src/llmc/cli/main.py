@@ -105,8 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
     if not args.command:
-        console.err("対話のセッションは M4 で作ります。いまは llmc ask \"質問\" を使ってください（llmc --help）")
-        return int(E.Exit.USAGE)
+        args.command = "session"   # 引数なし: 対話のセッション（spec-tui）
 
     from ..config import Config
     from ..runtime.record import Log
@@ -121,7 +120,8 @@ def main(argv: list[str] | None = None) -> int:
             except LookupError:
                 console.err(f"llmc: 文字コードの名前が違います: {v}")
                 return int(E.Exit.USAGE)
-    out = console.Out(encoding=None if args.json else console.output_encoding(getattr(args, "output_encoding", None)))
+    as_json = getattr(args, "json", False)
+    out = console.Out(encoding=None if as_json else console.output_encoding(getattr(args, "output_encoding", None)))
     result: dict = {}
     exit_code = E.Exit.OK
     error = None
@@ -131,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command != "doctor":  # doctor は確かめるだけで、何も作らない・変えない
             from ..security.acl import ensure_private_dir
             ensure_private_dir(cfg.paths.root)  # ログや run を書く前に、本人と SYSTEM だけの権限にする（spec-security 5.4）
-        if not args.json and getattr(args, "output_encoding", None) is None and cfg.get("io.output_encoding"):
+        if not as_json and getattr(args, "output_encoding", None) is None and cfg.get("io.output_encoding"):
             out.encoding = cfg.get("io.output_encoding")
         log = Log(cfg.paths, run_id) if args.command != "doctor" else (lambda *a, **k: None)
         log("start", command=args.command)
@@ -164,6 +164,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "login":
             from .login import run_login
             result = run_login(args, cfg, log)
+        elif args.command == "session":
+            from ..tui.session import run_session
+            result = run_session(args, cfg, log, run_id)
         elif args.command == "doctor":
             from .doctor import run_doctor
             result = run_doctor(args, cfg, out)

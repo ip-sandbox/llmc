@@ -16,9 +16,10 @@ import yaml
 from .. import errors as E
 from ..io import console
 from ..paths import new_token
-from ..protocol import chars, rules, textfile, writer
+from ..protocol import accept as AC
+from ..protocol import rules, textfile, writer
 from ..protocol.parse import FileBlock, parse
-from ..protocol.paths import ALWAYS_DENY, allow_write, check_path, matches, norm_path, path_key, real_target
+from ..protocol.paths import ALWAYS_DENY, check_path, matches, norm_path, path_key, real_target
 from ..runtime import execjob
 from ..security import masking as M
 from ..security.secretfiles import is_secret_file
@@ -62,10 +63,7 @@ class Turn:
     message: str = ""
 
 
-class _Issue(Exception):
-    def __init__(self, code: str, message: str, resend: set | None = None, stop: str | None = None):
-        super().__init__(message)
-        self.code, self.message, self.resend, self.stop = code, message, resend or set(), stop
+_Issue = AC.Reject
 
 
 class _Stop(Exception):
@@ -815,97 +813,29 @@ class Loop:
         d = self.defn
         if len(files) + len(deletes) > int(d.limits["max_files"]):
             raise _Issue("E_TOO_MANY_FILES", f"1 回の提案のファイルは {d.limits['max_files']} 個までです")
-        secret_allow = self.cfg.get("security.secret_files_allow") or []
-        root = self.cfg.paths.root.resolve()
+
+        def not_definition(target, path, verb="書けません"):
+            if target.resolve() == d.path:   # ループ定義そのものは、write.allow に当たっても書かせない
+                raise _Issue("E_PROTECTED", f"{path} はループ定義のファイルなので{verb}")
+
+        r = AC.Rules(workspace=self.ws, data_root=self.cfg.paths.root, allow=d.write_allow, protect=d.write_protect,
+                     secret_allow=self.cfg.get("security.secret_files_allow") or [], seen=self.seen,
+                     resend_before_edit=d.resend_before_edit, content_deny=d.content_deny, limit_out=self.limit_out,
+                     allow_hint=", ".join(d.write_allow), extra_check=not_definition)
         changes, total = [], 0
         for fb in files:
-            rel = norm_path(fb.path)
-            k = path_key(rel)
-            dec = allow_write(rel, d.write_allow, d.write_protect, secret_allow)
-            if not dec.ok:
-                raise _Issue(dec.code, f"{fb.path}: {dec.reason}。書けるのは {', '.join(d.write_allow)}")
-            try:
-                target = real_target(self.ws, rel)
-            except ValueError as e:
-                raise _Issue("E_PATH_DENIED", f"{fb.path}: {e}") from None
-            if target.resolve() == root or root in target.resolve().parents:
-                raise _Issue("E_PATH_DENIED", f"{fb.path}: llmc のデータの中には書けません")
-            if target.resolve() == d.path:   # ループ定義そのものは、write.allow に当たっても書かせない
-                raise _Issue("E_PROTECTED", f"{fb.path} はループ定義のファイルなので書けません")
-            cur = target.read_bytes() if target.exists() else None
-            info = None
-            if cur is not None:
-                info = textfile.detect(cur, rel)
-                if info.kind != "text":
-                    raise _Issue("E_BINARY_TARGET", f"{fb.path} はテキストのファイルではないので書けません")
-                # この会話で AI にどう見せたかを、base の値によらず確かめる（一部だけ見せたファイルを全文で上書きさせない）
-                seen = self.seen.get(k)
-                base = (fb.base or "").lower()
-                if seen is None:
-                    raise _Issue("E_EXISTS_UNSEEN", f"{fb.path} は既にあり、まだ中身を送っていません。最新の全文を送るので、"
-                                 "それを踏まえて base に sha を書いて書き換えてください", {rel})
-                if seen == "partial":
-                    raise _Issue("E_PARTIAL_BASE", f"{fb.path} は一部だけを送ったファイルです。全文を送るので、それを踏まえて書き換えてください", {rel})
-                if base in ("", "new") or base != P.sha8(cur):
-                    raise _Issue("E_STALE_BASE", f"{fb.path} の base が最新の sha と違います（既にあるファイルは、送られた sha を base に書く）", {rel})
-                if seen == "omitted" and d.resend_before_edit:
-                    raise _Issue("E_STALE_CONTEXT", f"{fb.path} は中身を省いて送ったファイルです。全文を送り直します", {rel})
-            lines, rw = chars.restore_lines(fb.lines, filler)
-            unknown = next((w["codes"] for w in rw if w["code"] == "W_UNKNOWN_PLACEHOLDER"), None)
-            if unknown:
-                raise _Issue("E_UNKNOWN_PLACEHOLDER", f"{fb.path} に知らない代わりの記号 ⟦U+{unknown[0]}⟧ があります。"
-                             "⟦U+ の記号は、送られたものだけを1文字も変えずに書き返してください")
-            text = "\n".join(lines)
-            loose_ok = {m.group(0) for m in M.LOOSE_TOKEN_RE.finditer(info.text or "")} if info else set()
-            good, bad = M.find_tokens(text)
-            bad = [b for b in bad if b not in loose_ok]
-            if bad:
-                raise _Issue("E_MASK_MALFORMED", f"形の崩れた伏せ字があります: {bad[0]}。@@LLMC-MASK-NNNN@@ の形のまま書き写してください")
-            for t in good:
-                e = self.masker.table.by_token.get(t)
-                if e is None:
-                    raise _Issue("E_UNKNOWN_MASK", f"存在しない伏せ字 {t} があります")
-                if "file:" + k not in e.sources:
-                    raise _Issue("E_MASK_MOVED", f"伏せ字 {t} は {fb.path} のものではありません。ほかのファイルに書かないでください")
-                text = text.replace(t, e.value)
-            if chars.suspect_link_html(text):
-                raise _Issue("E_LINK_HTML", "URL がリンクの HTML になっています。URL はそのまま書いてください")
-            if len(text) > self.limit_out:
-                raise _Issue("E_TOO_LARGE", f"{fb.path} が {len(text):,} 文字で、上限 {self.limit_out:,} 文字を超えます", stop="too_large")
-            total += len(text)
-            for name, rx in d.content_deny:
-                m = re.search(rx, text, re.M)
-                if m:
-                    line = text[: m.start()].count("\n") + 1
-                    raise _Issue("E_CONTENT_DENIED", f"{fb.path} の {line} 行目が書き込みの禁止の規則（{name}）に当たります")
-            try:
-                data = textfile.render(text.split("\n"), rel, info)
-            except textfile.Utf16NotSupported:
-                raise _Issue("E_BINARY_TARGET", f"{fb.path} は UTF-16 です。v1 は書けません") from None
-            except textfile.EncodeError as e:   # 文字そのものは示さない（伏せ字を戻した後の、秘密の値の 1 文字でありうる）
-                raise _Issue("E_ENCODING", f"{fb.path} の {e.line} 行目に、このファイルの文字コードで表せない文字"
-                             f"（U+{ord(e.ch):04X}）があります") from None
-            if cur == data:
-                continue
-            changes.append(writer.Change(rel, target, data, orig=cur, existed=cur is not None))
+            ch, n = AC.check_file(fb, r, self.masker, filler)
+            total += n
+            if ch is not None:
+                changes.append(ch)
         if total > self.limit_out:
             raise _Issue("E_TOO_LARGE", f"1 回の提案の合計が {total:,} 文字で、上限 {self.limit_out:,} 文字を超えます", stop="too_large")
+        r.allow_hint = ""
+        r.extra_check = lambda t, x: not_definition(t, x, "消せません")
         for x in deletes:
-            rel = norm_path(x)
             if not d.write_delete:
                 raise _Issue("E_PATH_DENIED", f"{x}: 削除は許可されていません")
-            dec = allow_write(rel, d.write_allow, d.write_protect, secret_allow)
-            if not dec.ok:
-                raise _Issue(dec.code, f"{x}: {dec.reason}")
-            try:
-                target = real_target(self.ws, rel)
-            except ValueError as e:
-                raise _Issue("E_PATH_DENIED", f"{x}: {e}") from None
-            if not target.is_file():
-                raise _Issue("E_PATH_DENIED", f"{x} はありません")
-            if target.resolve() == d.path:
-                raise _Issue("E_PROTECTED", f"{x} はループ定義のファイルなので消せません")
-            changes.append(writer.Change(rel, target, None, orig=target.read_bytes(), existed=True))
+            changes.append(AC.check_delete(x, r))
         return changes
 
     # ------------------------------------------------------------ 後始末（10.1）

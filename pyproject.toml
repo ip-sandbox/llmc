@@ -11,6 +11,8 @@ dependencies = [
   "playwright>=1.65,<1.66",
   "PyYAML>=6",
   "regex>=2024.4.16",
+  "rich>=14,<16",
+  "prompt_toolkit>=3.0.50,<3.1",
 ]
 
 [project.optional-dependencies]

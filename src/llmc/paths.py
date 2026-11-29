@@ -90,3 +90,7 @@ class Paths:
     @property
     def rate_limit(self) -> Path:
         return self.state / "rate_limit.json"
+
+    @property
+    def history(self) -> Path:
+        return self.root / "history"

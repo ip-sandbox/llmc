@@ -8,12 +8,11 @@ from ..io import console
 
 
 def run_login(args, cfg, log) -> dict:
-    from ..runtime.keys import CtrlCAsKey
-    from ..runtime.session import Runtime
+    from ..runtime.session import scope
 
     site = args.site or cfg.get("default_site")
     cfg.check_site_allowed(site)
-    with CtrlCAsKey() as keys, Runtime(cfg, "login", log, wait_busy=args.wait_busy or 0) as rt:
+    with scope(cfg, "login", log, args.wait_busy or 0) as (keys, rt):
         drv = rt.browser(site, minimize=False)
         drv.keys = keys
         try:

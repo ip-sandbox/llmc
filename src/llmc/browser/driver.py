@@ -272,6 +272,17 @@ class Driver:
             raise E.LoginRequired("ログインが要ります。llmc login を実行してください", stage="open")
         raise E.SelectorMissing("入力欄が見つかりません（画面が変わった可能性があります）", stage="open")
 
+    @_guard("open_conversation")
+    def open_conversation(self, url: str) -> None:
+        """履歴の会話を開き直す（spec-tui 4 章の /resume）。サイトの外の URL は開かない。"""
+        from urllib.parse import urlparse
+        host = (urlparse(url).hostname or "").lower()
+        if urlparse(url).scheme != "https" or host != (urlparse(self.p["url"]).hostname or "").lower():
+            raise E.UsageError("履歴の会話の URL が、このサイトのものではありません")
+        self.page.goto(url, timeout=60000)
+        self.page.wait_for_selector(self.sel["input"], timeout=60000)
+        self.page.wait_for_timeout(1500)
+
     @_guard("new_chat")
     def new_chat(self) -> None:
         self.page.goto(self.p["url"], timeout=60000)
@@ -378,8 +389,10 @@ class Driver:
             raise E.RateLimited("利用の上限に達しました", stage="wait")
 
     @_guard("wait")
-    def wait(self, tid: str, timeout: float | None = None) -> TurnResult:
+    def wait(self, tid: str, timeout: float | None = None, on_progress=None) -> TurnResult:
+        """on_progress(画面の回答の文, 経過の秒): 生成中の表示のため（spec-tui 3.3）。文が変わったときだけ読み直す。"""
         p, c = self.page, self.p["completion"]
+        shown = ""
         total = float(timeout or c["total_s"])
         t0 = time.time()
         last_len, since = -1, time.time()
@@ -395,6 +408,10 @@ class Driver:
                 t = p.evaluate(TAIL_JS, [self.sel["question"], tid, False])
                 if t["text_len"] != last_len:
                     last_len, since = t["text_len"], now
+                    if on_progress is not None and t["text_len"] > 0:
+                        shown = self._tail_text(tid)
+                if on_progress is not None:
+                    on_progress(shown, now - t0)
                 if t["text_len"] > 0:
                     first_seen = True
                 r = p.evaluate(AFTER_JS, [self.sel["copy"], self.sel["question"], tid])
