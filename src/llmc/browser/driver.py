@@ -288,13 +288,15 @@ class Driver:
     # ------------------------------------------------------------ 送る
 
     @_guard("input")
-    def put(self, text: str) -> None:
+    def put(self, text: str) -> str | None:
+        """入力欄に貼り付ける。戻り値は空行の代わりに使った行（解析器が空行に戻すのに使う。None は使っていない）。"""
         p, sel = self.page, self.sel["input"]
         self.ready_to_send()
         cur = p.evaluate(READBACK_JS, sel) or ""
         if "".join(_norm_lines(cur)).strip():
             raise E.InputBusy("入力欄に文字が入っています（画面を操作していませんか）", stage="input")
-        sent = apply_filler(text, choose_filler(text)) if self.p["input"].get("blank_lines") == "filler" else text
+        filler = choose_filler(text) if self.p["input"].get("blank_lines") == "filler" else None
+        sent = apply_filler(text, filler) if filler is not None else text
         p.locator(sel).first.click(timeout=10000, force=True)
         p.evaluate(PASTE_JS, [sel, sent])
         t0 = time.time()
@@ -303,7 +305,7 @@ class Driver:
             p.wait_for_timeout(300)
             got = p.evaluate(READBACK_JS, sel)
             if readback_matches(sent, got):
-                return
+                return filler
         a, b = _norm_lines(sent), _norm_lines(got or "")
         raise E.InputRejected("入力欄に入った内容が、送る内容と一致しません", stage="input",
                               detail={"sent_lines": len(a), "got_lines": len(b)})

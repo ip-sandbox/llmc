@@ -9,7 +9,7 @@ from ..errors import LocalLimit, RateLimited
 from ..paths import Paths
 
 
-LOG_KEYS = {"command", "ok", "detail", "site", "chars", "inputs", "masked", "by_id", "method", "seconds",
+LOG_KEYS = {"command", "ok", "detail", "site", "chars", "inputs", "masked", "by_id", "method", "seconds", "kind",
             "cancelled", "code", "stage"}
 
 
