@@ -7,7 +7,7 @@
 | # | 内容 | 主な仕様書 | 終わりの条件 |
 |---|---|---|---|
 | **M1** | **組織版で `llmc ask` の単発の往復**（ファイルは書かない） | spec-runtime、spec-auth、spec-browser-driver、spec-security（マスキング）、spec-shell-integration | 組織の PC で `llmc ask "..."`、`git diff \| llmc ask`（cmd.exe）、`llmc ask -i x.py`、`--json` が動き、回答が stdout に出る。`llmc login`・`llmc doctor` が動く |
-| M2 | 書式の解析と書き込み（`ask -o`、変換の方式 A）、ジャーナル、`llmc undo` | spec-file-protocol、spec-agent、spec-convert | 架空のファイルで、書き込み・拒否・`undo` が通る |
+| M2 | 書式の解析と書き込み（`ask -o`、変換の方式 A）、ジャーナル、`llmc undo` | spec-file-protocol、spec-agent、spec-convert | 架空のファイルで、書き込み・拒否・`undo` が通る。**M1 は済（2026-11-29、組織の PC で確認）**。M2 の続きの依頼（spec-file-protocol 6.7）は、作り直しの依頼で代える（変換は出力が 1 つなので） |
 | M3 | ループ（UC3） | spec-loop | PoC-7 と同じ 10 ラウンドが、本体で通る |
 | M4 | 対話のセッションと TUI（UC1） | spec-tui（未作成） | 引数なしの `llmc` で、ブラウザを開いたまま続けて使える |
 | M5 | 変換の方式 C とレシピ、方式 B と添付 | spec-convert | 3 種類の依頼（spec-convert 13 章）が通る |
