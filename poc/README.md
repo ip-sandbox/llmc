@@ -264,7 +264,7 @@ $env:POC_URL = "https://m365.cloud.microsoft/chat"
 
 ```powershell
 # 送信しない
-.\.venv\Scripts\python.exe poc5_org\features.py probe --url $env:POC_URL        # (b) 職場 / Web の表示、(d) 添付の入口、(e) エージェントの入口
+.\.venv\Scripts\python.exe poc5_org\features.py probe --url $env:POC_URL        # (b) 職場 / Web の表示、(d) 添付の入口、(e) エージェントの入口。--open-menu で「追加」を押してメニューの中も記録する
 .\.venv\Scripts\python.exe poc5_org\features.py limit-snap --url $env:POC_URL   # (a) 利用の上限に達したときにだけ実行（通知の文言を記録）
 # 送信 1 回ずつ
 .\.venv\Scripts\python.exe poc5_org\features.py stop --url $env:POC_URL         # (c) 長い回答を停止ボタンで止め、その後のコピーの形

@@ -138,8 +138,40 @@ def c_probe(a, rep):
         rep.add("(b) 職場 / Web", "表示", "INFO" if r["mode"] else "WARN", {"候補": r["mode"]} if r["mode"] else "一致する表示が無い")
         rep.add("(d) 添付", "入口", "INFO", {"ボタン": r["attach"][:8], "input[type=file]": r["file_inputs"]})
         rep.add("(e) エージェント", "入口", "INFO", {"一致した要素の数": r["agent_entries"], "作成の入口": r["agent_create"]})
+        if a.open_menu:
+            rep.add("(d) 添付", "メニューを開いた後", "INFO", open_attach_menu(s.page))
     finally:
         s.close()
+
+
+# メニューの項目。名前は決まった文言に一致するものだけを返す（最近のファイルの名前などを持ち出さない）
+MENU_JS = r"""() => {
+  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const label = e => (e.getAttribute('aria-label') || e.innerText || '').trim().replace(/\s+/g, ' ');
+  const items = Array.from(document.querySelectorAll('[role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option], button, [role=button]'))
+    .filter(vis).filter(e => !e.closest('nav, aside, [role=navigation], [role=complementary], [data-testid=chatQuestion]'));
+  const OK = /アップロード|このデバイス|デバイス|コンピューター|ファイル|画像|OneDrive|SharePoint|Upload|device|computer|File|Image|添付|Attach/i;
+  return {items: items.length,
+          labels: Array.from(new Set(items.map(label).filter(t => t.length <= 40 && OK.test(t)))).slice(0, 12),
+          file_inputs: document.querySelectorAll('input[type=file]').length};
+}"""
+
+
+def open_attach_menu(page) -> dict:
+    """添付のボタン（「追加」など）を押してメニューを開き、項目を記録して閉じる。ファイルの選択の画面が開いたら、何も選ばずに閉じる。"""
+    btn = page.get_by_role("button", name=ATTACH_BTN).first
+    res = {}
+    try:
+        with page.expect_file_chooser(timeout=3000) as fc:
+            btn.click(timeout=5000)
+        res["chooser_on_button"] = True  # ボタンだけでファイルの選択になった
+        fc.value  # 選ばずに捨てる
+    except Exception:  # noqa: BLE001
+        res["chooser_on_button"] = False
+    page.wait_for_timeout(1200)
+    res.update(page.evaluate(MENU_JS))
+    page.keyboard.press("Escape")
+    return res
 
 
 def c_limit_snap(a, rep):
@@ -238,7 +270,7 @@ def c_mask(a, rep):
 
 
 ATTACH_BTN = re.compile(r"添付|アップロード|ファイル|Attach|Upload|Add content|コンテンツの追加|^追加$|^\+$", re.I)
-UPLOAD_ITEM = re.compile(r"アップロード|このデバイス|デバイスから|コンピューター|Upload|this device|from device|computer", re.I)
+UPLOAD_ITEM = re.compile(r"アップロード|このデバイス|デバイスから|コンピューター|ファイル|Upload|this device|from device|computer|File", re.I)
 
 
 def attach_by_chooser(page, path: Path) -> str:
@@ -253,6 +285,10 @@ def attach_by_chooser(page, path: Path) -> str:
     except Exception:  # noqa: BLE001  メニューが開いた
         pass
     page.wait_for_timeout(800)
+    if page.locator("input[type=file]").count() > 0:  # メニューを開いたら現れた（個人版はこの形）
+        page.locator("input[type=file]").first.set_input_files(str(path))
+        page.keyboard.press("Escape")
+        return "input(メニューの後)"
     for role in ("menuitem", "option", "button"):
         item = page.get_by_role(role, name=UPLOAD_ITEM)
         if item.count() > 0:
@@ -260,9 +296,6 @@ def attach_by_chooser(page, path: Path) -> str:
                 item.first.click(timeout=5000)
             fc.value.set_files(str(path))
             return f"chooser(メニューの {role})"
-    if page.locator("input[type=file]").count() > 0:  # メニューを開いたら現れた
-        page.locator("input[type=file]").first.set_input_files(str(path))
-        return "input(メニューの後)"
     raise RuntimeError("添付の入口が見つからない（probe の結果のボタンの名前を確かめる）")
 
 
@@ -376,6 +409,7 @@ def main() -> int:
     ap.add_argument("--rows", type=int, default=1000, help="attach: CSV の行数")
     ap.add_argument("--ext", default="csv", choices=["csv", "txt"], help="attach: 拡張子")
     ap.add_argument("--click", action="store_true", help="file: リンクを押してダウンロードも試す")
+    ap.add_argument("--open-menu", action="store_true", help="probe: 添付のボタンを押してメニューを開き、項目を記録する（送信しない）")
     a = ap.parse_args()
     rep = Report(f"poc5-{a.case}", f"PoC-5: 組織版の機能（{a.case}）")
     try:
