@@ -487,6 +487,16 @@ class Driver:
         secs, url = round(time.time() - t0, 1), self._conversation_url()
         if html:
             segs = segments(html)
+            # 言語名つきのフェンスでは、コピーの HTML が <pre> にならない（PoC-3）。画面の DOM のほうがコードブロックを
+            # 多く持っていれば、DOM から作る
+            dom_segs = self._dom_segments(tid)
+            n_copy = sum(1 for s in segs if s.kind == "code")
+            n_dom = sum(1 for s in dom_segs if s.kind == "code")
+            if n_dom > n_copy:
+                res = TurnResult(text=to_markdown(dom_segs), html=html, extract_method="dom", seconds=secs,
+                                 conversation_url=url, code_blocks=[s.text for s in dom_segs if s.kind == "code"])
+                res.warnings.append({"code": "W_LANG_FENCE", "message": "コピーの HTML でコードブロックが崩れていたので、画面から取りました"})
+                return res
             md = to_markdown(segs)
             # コピーの HTML と text/plain の長さが大きく違えば、HTML の読み違いとみなす（spec-browser-driver 7.1）
             if md.strip() and (not plain or len(md) >= 0.5 * len(plain.strip())):
@@ -497,6 +507,13 @@ class Driver:
         res = TurnResult(text=plain, html=html, extract_method="copy_text", seconds=secs, conversation_url=url)
         res.warnings.append({"code": "W_COPY_TEXT_ONLY", "message": "コピーの HTML が使えず、text/plain を使いました（コードブロックの境目が崩れることがある）"})
         return res
+
+    def _dom_segments(self, tid: str):
+        try:
+            r = self.page.evaluate(TAIL_JS, [self.sel["question"], tid, True])
+            return segments(r.get("html") or "") if r.get("found") else []
+        except Exception:  # noqa: BLE001
+            return []
 
     def _extract_dom(self, tid: str, t0: float, complete: bool) -> TurnResult:
         r = self.page.evaluate(TAIL_JS, [self.sel["question"], tid, True])

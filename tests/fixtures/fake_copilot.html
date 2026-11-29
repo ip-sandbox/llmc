@@ -2,7 +2,7 @@
 <!-- llmc のドライバのテスト用の、架空のチャットの画面。PoC で分かった形（入力欄、送信、利用者のメッセージの
      data-testid、応答のコピーのボタン、停止のボタン、サインインのボタン）だけを真似る。中身はすべて架空。
      ?mode= normal（既定）/ nocopy（コピーのボタンを出さない）/ slow（長く生成し、停止を待つ）/ signin（サインインのボタンを出す）
-            / ratelimit（上限の表示を出す） -->
+            / ratelimit（上限の表示を出す） / bodyerror / langfence（コピーの HTML が崩れる） -->
 <html lang="ja"><head><meta charset="utf-8"><title>fake</title>
 <style>main{height:400px;overflow-y:auto} .msg{margin:4px} #box{display:inline-block;min-width:300px;min-height:20px;border:1px solid #888}</style></head>
 <body>
@@ -36,7 +36,9 @@ document.getElementById('send').onclick = () => {
   row.appendChild(q); log.appendChild(row);
   const ans = document.createElement('div'); ans.className = 'msg answer'; log.appendChild(ans);
   if (mode === 'ratelimit') { document.getElementById('notice').textContent = '1 日の上限に達しました。'; return; }
-  const words = ['架空の', '回答です。', '\n', '```', '\n', 'print(1)', '\n', '```', '\n', '以上。'];
+  const words = mode === 'bodyerror'   // 回答の本文に、上限とエラーの語が入っている（誤検出しないことを確かめる）
+    ? ['rate limit とは、架空の', '回答です。「要求を完了できませんでした」は例です。', '\n', '以上。']
+    : ['架空の', '回答です。', '\n', '```', '\n', 'print(1)', '\n', '```', '\n', '以上。'];
   const total = mode === 'slow' ? 400 : words.length;
   let i = 0;
   const stop = document.createElement('button'); stop.setAttribute('aria-label', '生成を停止する');
@@ -47,10 +49,15 @@ document.getElementById('send').onclick = () => {
     if (stopped) return;
     if (i < total) { ans.textContent += mode === 'slow' ? (i + ' ') : words[i]; i++; setTimeout(tick, 30); return; }
     stop.remove();
+    if (mode === 'langfence') {   // 言語名つきのフェンス: 画面（DOM）には <pre> があるが、コピーの HTML は崩れる（PoC-3）
+      ans.innerHTML = '<p>架空の回答です。</p><div class="code"><span>python</span><pre><code>print(1)\nprint(2)</code></pre></div><p>以上。</p>';
+    }
     if (mode === 'nocopy') return;
     const c = document.createElement('button'); c.setAttribute('aria-label', '応答のコピー');
     c.onclick = async () => {
-      const html = '<p>架空の回答です。</p><pre><code>print(1)</code></pre><p>以上。</p>';
+      const html = mode === 'langfence'
+        ? '<p>架空の回答です。</p><p></p><div><span>print(1)</span></div><div><span>print(2)</span></div><p></p><p>以上。</p>'
+        : '<p>架空の回答です。</p><pre><code>print(1)</code></pre><p>以上。</p>';
       await navigator.clipboard.write([new ClipboardItem({
         'text/plain': new Blob([ans.textContent], {type: 'text/plain'}),
         'text/html': new Blob([html], {type: 'text/html'})})]);

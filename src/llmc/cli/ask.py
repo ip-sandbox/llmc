@@ -172,7 +172,10 @@ def run_ask(args, cfg, log, run_id: str, out: console.Out) -> dict:
     with CtrlCAsKey() as keys, Runtime(cfg, "ask", log, wait_busy=args.wait_busy or 0) as rt:
         if args.run:
             items.append(run_command(args.run, args, keys))  # ロックとジョブの中で動かす
-        prompt = build_prompt(request, items, masker)
+        req = request
+        if args.extract == "code":  # 言語名つきのフェンスはコピーの HTML が崩れる（PoC-3）
+            req = request + "\n\nコードは、言語名を書かないフェンス（``` だけの行）で囲んでください。"
+        prompt = build_prompt(req, items, masker)
         limit = int(prof["limits"]["max_input_chars"])
         if len(prompt.text) > limit:
             raise E.InputTooLarge(f"送る本文が {len(prompt.text):,} 文字で、上限 {limit:,} 文字を超えます")

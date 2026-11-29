@@ -27,7 +27,12 @@ DEFAULTS = {
 # config.yaml からだけ変えられるキー（spec-security 5.2）
 SECURITY_KEYS = ("security", "convert.python")
 # サイト別プロファイルの上書きで変えられない項目（spec-security 6 章）
-LOCKED_PROFILE_KEYS = ("browser", "site", "url", "automation")  # url を変えると allowed_sites を回り込めるため
+LOCKED_PROFILE_KEYS = ("browser", "site", "automation", "allowed_hosts")
+# サイトごとに、url の上書きで向けてよいホスト（コードの中で固定する。個人版に向けて allowed_sites を回り込ませないため）
+ALLOWED_HOSTS = {
+    "copilot-m365": {"copilot.cloud.microsoft", "m365.cloud.microsoft", "www.microsoft365.com", "microsoft365.com"},
+    "copilot-consumer": {"copilot.microsoft.com"},
+}
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -91,4 +96,14 @@ def load_profile(site: str, paths: Paths) -> dict:
             if k in over:
                 raise UsageError(f"{over_p.name} では {k} を変えられません（spec-security 6 章）")
         base = _merge(base, over)
+    check_url(site, base.get("url", ""))
     return base
+
+
+def check_url(site: str, url: str) -> None:
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or host not in ALLOWED_HOSTS.get(site, set()):
+        raise UsageError(f"サイト {site} の url に {host or url} は使えません（https で、"
+                         + "・".join(sorted(ALLOWED_HOSTS.get(site, set()))) + " のどれか）")

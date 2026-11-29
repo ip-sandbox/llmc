@@ -123,3 +123,11 @@ def test_closed_page_is_browser_crashed(browser):
     d.page.close()
     with pytest.raises(E.BrowserCrashed):
         d.wait("CL0S3D")
+
+
+def test_language_fence_falls_back_to_dom(browser):
+    """言語名つきのフェンスでコピーの HTML が崩れても、画面の <pre> からコードブロックを取る（PoC-3）。"""
+    r = roundtrip(make(browser, "langfence"))
+    assert r.code_blocks == ["print(1)\nprint(2)"]
+    assert any(w["code"] == "W_LANG_FENCE" for w in r.warnings)
+    assert "```\nprint(1)\nprint(2)\n```" in r.text

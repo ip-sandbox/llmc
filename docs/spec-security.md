@@ -248,6 +248,7 @@ literals:                       # 内蔵の固定の文字列（実行すると�
 
 - **リモートデバッグのポートを開かない**（NFR-08）。Playwright の `launch_persistent_context` は、ブラウザとの接続にパイプ（`--remote-debugging-pipe`）を使い、TCP のポートを開かない。llmc は `--remote-debugging-port` を引数に足さない。`llmc doctor` で、llmc が起動した Edge のコマンドラインにポートの指定が無いことを確かめる
 - **ブラウザの起動の引数は、llmc のコードの中で決める**。サイト別プロファイル（`sites\<site>.yaml` の上書きを含む）からは足せない。足せるのは、プロファイルで決まった項目（URL、セレクタ、上限など）だけ
+- **URL の上書きは、サイトごとにコードで決めたホストの中だけ**（組織版: `copilot.cloud.microsoft`・`m365.cloud.microsoft`・`microsoft365.com`、個人版: `copilot.microsoft.com`）。組織によって Copilot の URL が違うため上書きは許すが、組織版のプロファイルを個人版に向けて `security.allowed_sites` を回り込ませないため。`automation`（自動か人が送信するか）は上書きできない
 - プロファイルは llmc 専用（ふだんの Edge と別）で、5 章の権限の下に置く。llmc は Cookie を読まない、書き出さない、ログに書かない（spec-auth 8 章）
 - 資格情報を入力しない、保存しない。自動で押すのは、資格情報の要らないサインインのボタンだけ（spec-auth 5 章）
 - ボット対策を回避しない: 自動操作の印を隠す、人の入力をまねる、アカウントや IP を分散する、内部の通信を直接使う、といった方法は採らない。個人版で自動の送信を断られたら、人が送信する方式を使う（analysis-personal-vs-org 5 章）
