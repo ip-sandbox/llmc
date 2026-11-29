@@ -28,13 +28,16 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\llmc.exe doctor                                 # 環境と安全の設定を確かめる（送信しない）
 ```
 
+- cmd.exe では `git diff | llmc ask "レビューして"` のようにパイプで渡せます。PowerShell 5.1 のパイプは日本語を `?` にしてしまうので、`-i` か `--run` を使ってください
+- 回答を待っている間の Ctrl+C で、画面の停止ボタンを押して取り消します（終了コード 130）
+- パスワードやキーらしい値は、送る前に伏せ字（`@@LLMC-MASK-0001@@`）にします。何が伏せられるかは `--dry-run` で確かめられます
+- 終了コードの一覧は [docs/spec-shell-integration.md](docs/spec-shell-integration.md) の 4 章
+
 ### ファイルを作る（M2）
 
 ```powershell
 .\.venv\Scripts\llmc.exe convert -i .\data.csv -o .\data.json "列名を英語のキーにした JSON の配列にして"
-.\.venv\Scripts\llmc.exe ask -i .
-otes.md -o .
-otes.csv "表の部分だけを CSV に"
+.\.venv\Scripts\llmc.exe ask -i .\memo.md -o .\memo.csv "表の部分だけを CSV に"
 .\.venv\Scripts\llmc.exe undo                                  # 直前の書き込みを元に戻す
 ```
 
@@ -42,11 +45,6 @@ otes.csv "表の部分だけを CSV に"
 - 出力が既にあれば、送る前に止めます（`--force` で上書き）。書き込みはジャーナルとスナップショットを付けて行い、`llmc undo` で戻せます
 - 出力は形を検証してから書きます（JSON として読めるか、CSV の列の数がそろっているか、など）。だめなら理由を添えて 2 回まで作り直しを頼みます
 - 出力の文字コードと改行は `--encoding utf-8|utf-8-sig|cp932`・`--newline lf|crlf` で指定できます（既定は UTF-8・LF。`.ps1` は BOM 付き UTF-8・CRLF、`.bat` は cp932・CRLF）。Excel で開く CSV は `--encoding utf-8-sig` を勧めます
-
-- cmd.exe では `git diff | llmc ask "レビューして"` のようにパイプで渡せます。PowerShell 5.1 のパイプは日本語を `?` にしてしまうので、`-i` か `--run` を使ってください
-- 回答を待っている間の Ctrl+C で、画面の停止ボタンを押して取り消します（終了コード 130）
-- パスワードやキーらしい値は、送る前に伏せ字（`@@LLMC-MASK-0001@@`）にします。何が伏せられるかは `--dry-run` で確かめられます
-- 終了コードの一覧は [docs/spec-shell-integration.md](docs/spec-shell-integration.md) の 4 章
 
 ## 安全について
 
