@@ -288,7 +288,7 @@ def _save(args, cfg, run_id, run_dir, ws: Path, name: str, target: Path, text: s
 
 def run_undo(args, cfg, log) -> dict:
     from ..runtime.session import scope
-    with scope(cfg, "undo", log, args.wait_busy or 0):
+    with scope(cfg, "undo", log, args.wait_busy or 0, ctrl_c_as_key=False):
         writer.recover(cfg.paths.journal, console.err)
         j = writer.last_done(cfg.paths.journal)
         if j is None:

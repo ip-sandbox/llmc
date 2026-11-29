@@ -168,6 +168,7 @@ class Session:
         self.turn_no = 0
         self.wrote = False
         self._listing: list = []
+        self.write_ids: list[str] = [run_id]   # このセッションの書き込みの run ID の先頭（/undo で戻せるもの）
         self._reset_conversation()
 
     # ------------------------------------------------------------ 会話の状態
@@ -690,7 +691,7 @@ class Session:
     def c_undo(self, rest: str) -> None:
         from ..cli.convert import run_undo
         j = writer.last_done(self.cfg.paths.journal)
-        if j is None or not str(j.run_id).startswith(self.run_id):   # このセッションの書き出しだけ（4 章）
+        if j is None or not any(str(j.run_id) == p or str(j.run_id).startswith(p + "-") for p in self.write_ids):   # このセッションの書き込みだけ（4 章）
             raise E.UsageError("このセッションで戻せる書き出しはありません（前の書き込みは llmc undo で戻せます）")
         self.view.heading("戻す書き出し: " + ", ".join(i["rel"] for i in j.items))
         if self.inp.choose("戻しますか？", [("y", "はい"), ("n", "いいえ")]) != "y":
@@ -721,30 +722,74 @@ class Session:
     def _subcommand(self, argv: list[str]):
         from ..cli.main import build_parser
         try:
-            return build_parser().parse_args(argv)
+            args, extra = build_parser().parse_known_args(argv)
         except SystemExit:
             raise E.UsageError("引数が違います（llmc " + argv[0] + " --help）") from None
+        # /convert -i a.csv -o a.json JSON にして のように、要求の文を引用符で囲まずに書いたら、余った語を要求の文に足す
+        if extra and hasattr(args, "request") and not any(x.startswith("-") for x in extra):
+            args.request = " ".join([args.request or "", *extra]).strip()
+        elif extra:
+            raise E.UsageError("引数が違います: " + " ".join(extra) + "（llmc " + argv[0] + " --help）")
+        return args
 
     def c_convert(self, rest: str) -> None:
         from ..cli.convert import run_convert
         args = self._subcommand(["convert", *split_args(rest)])
+        if not args.site:            # 既定のサイトではなく、セッションのサイトを使う（ブラウザを共有するため）
+            args.site = self.site
+        elif args.site != self.site:
+            raise E.UsageError(f"--site {args.site} は、セッションのサイト（{self.site}）と違うので使えません")
+        rid = new_run_id()
+        self.write_ids.append(rid)
         try:
-            run_convert(args, self.cfg, self.log, new_run_id(), self.out or console.Out())
+            run_convert(args, self.cfg, self.log, rid, self.out or console.Out())
         finally:
             self._after_subcommand()
 
     def c_loop(self, rest: str) -> None:
         from ..cli import loop as L
         args = self._subcommand(["loop", *split_args(rest)])
+        if args.loop_command == "validate":
+            L.run_validate(args, self.cfg)
+            return
+        if not args.site:            # 定義の backend、無ければセッションのサイト（既定のサイトではなく）
+            from ..loop import definition as D
+            args.site = D.load(args.definition).backend or self.site
+        if args.loop_command == "run" and not args.dry_run and args.site != self.site:
+            raise E.UsageError(f"このループ定義のサイト（{args.site}）は、セッションのサイト（{self.site}）と違います")
+        # 承認は、ここで入力欄の確認を使って取る（セッションの中では input() が使えない。Enter で行が終わらないため）
+        if not getattr(args, "dry_run", False) and not self._loop_approved(args):   # --dry-run は実行しないので要らない
+            return
+        if args.loop_command == "approve":
+            return
+        rid = new_run_id()
+        self.write_ids.append(rid)
+        # 承認は記録済み。run_loop が定義を読み直して、示したものと違えば（間に変わった）NeedsApproval で止まる
+        args.non_interactive = True
         try:
-            if args.loop_command == "run":
-                L.run_loop(args, self.cfg, self.log, new_run_id(), self.out or console.Out())
-            elif args.loop_command == "validate":
-                L.run_validate(args, self.cfg)
-            else:
-                L.run_approve(args, self.cfg)
+            L.run_loop(args, self.cfg, self.log, rid, self.out or console.Out())
         finally:
             self._after_subcommand()
+
+    def _loop_approved(self, args) -> bool:
+        from ..loop import definition as D
+        from ..cli import loop as L
+        defn, _site, _prof, notes = L._load(args, self.cfg)
+        if D.is_approved(defn, self.cfg):
+            if args.loop_command == "approve":
+                self.view.ok("承認の記録があります")
+            return True
+        self.view.plain(D.describe(defn))
+        for n in notes:
+            self.view.warn(n)
+        k = self.inp.choose("このループ定義のコマンドを実行し、上のパスに AI の書いたものを書き込みます。承認しますか？",
+                            [("y", "はい"), ("n", "いいえ")])
+        if k != "y":
+            self.view.info("承認しませんでした")
+            return False
+        D.record_approval(defn, self.cfg)
+        self.view.ok("承認を記録しました")
+        return True
 
     def _after_subcommand(self) -> None:
         if self.rt is not None and self.rt.driver is not None and self.chat is None:
