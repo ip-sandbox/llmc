@@ -18,6 +18,10 @@ TOP_KEYS = {"llmc_loop", "name", "backend", "task", "workspace", "context", "wri
             "feedback", "chat", "masking", "on_finish", "limits", "scan"}
 SCAN_EXCLUDE = [".git/", ".hg/", ".svn/", "**/__pycache__/", "**/node_modules/", "**/.venv/", "**/venv/", "**/.mypy_cache/",
                 "**/.pytest_cache/", "**/.tox/"]
+# write.allow のパターンが WARN_WRITABLE に当たるかを確かめるための、名前の例
+WARN_SAMPLES = ["x.bat", "x.cmd", "x.ps1", "sub/x.ps1", "sub/x.bat", "pyproject.toml", "conftest.py", "sub/conftest.py",
+                "setup.cfg", "tox.ini", "pytest.ini", "sitecustomize.py", "x.pth", "package.json", "Makefile",
+                ".vscode/settings.json", ".github/workflows/x.yml", "x.exe", "x.dll"]
 CODE_EXT = (".py", ".ps1", ".psm1", ".bat", ".cmd", ".js", ".ts", ".sh", ".rb", ".pl", ".vbs", ".sql")
 
 
@@ -350,6 +354,10 @@ def check(defn: LoopDef, cfg, prof: dict) -> list[str]:
                 notes.append(f"{f} は {n:,} 文字で、1 回の回答で書き返せる大きさ（{limit:,} 文字）を超えます。書き換えはできません（spec-loop 6.4）")
             if matches(f, WARN_WRITABLE):
                 notes.append(f"{f} は、書き込みを許すと実行の設定やコードを変えられるファイルです（spec-file-protocol 8.3）")
+    risky = [s for s in WARN_SAMPLES if matches(s, defn.write_allow) and not matches(s, defn.write_protect)]
+    if risky:
+        notes.append("write.allow が、実行の設定やコードになるファイル（" + ", ".join(sorted({Path(s).name for s in risky})[:6])
+                     + " など）に当たります。必要なければ狭めてください（spec-file-protocol 8.3）")
     if any(p.lower().endswith(CODE_EXT) or p.endswith("**") or p.endswith("/") for p in defn.write_allow):
         notes.append("AI が書いたコードを実行するループです。作業用の複製（git worktree など）で動かすことを勧めます（spec-security 7.4）")
     return notes
@@ -368,13 +376,9 @@ def masking_files(defn: LoopDef, cfg) -> dict:
 
 
 def approval_hash(defn: LoopDef, cfg) -> str:
-    r = defn.raw
-    scope = {
-        "workspace": str(defn.workspace).lower(), "write": r.get("write"), "run": r.get("run"), "read": r.get("read"),
-        "context": r.get("context"), "masking": r.get("masking", "default"), "masking_files": masking_files(defn, cfg),
-        "backend": r.get("backend"), "feedback": r.get("feedback"), "agent": (r.get("chat") or {}).get("agent"),
-        "scan": r.get("scan"),
-    }
+    # task（依頼の文面）と name 以外のすべて。評価・停止・上限も、何が実行され書き込まれ送られるかを変えうるため含める
+    scope = {k: v for k, v in defn.raw.items() if k not in ("task", "name")}
+    scope.update({"workspace": str(defn.workspace).lower(), "masking_files": masking_files(defn, cfg)})
     b = json.dumps(scope, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
     return hashlib.sha256(b).hexdigest()
 

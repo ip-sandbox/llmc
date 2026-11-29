@@ -72,8 +72,11 @@ def decode(b: bytes, encoding: str) -> str:
     else:
         try:
             t = b.decode("utf-8")
-        except UnicodeDecodeError:
-            t = b.decode("cp932", "backslashreplace")
+        except UnicodeDecodeError as e:
+            if e.start >= len(b) - 3:   # 8 MB での切り詰めで、最後の文字だけが欠けた
+                t = b.decode("utf-8", "backslashreplace")
+            else:
+                t = b.decode("cp932", "backslashreplace")
     return t.replace("\r\n", "\n")
 
 
@@ -82,6 +85,8 @@ def child_env(defn: LoopDef, c: Command, base: dict | None = None) -> dict:
     for k in list(env):
         if k.upper().startswith("LLMC_"):  # llmc 自身の値は渡さない（7.3、spec-security 7.2）
             del env[k]
+    # cmd.exe などが、カレントディレクトリ（ワークスペース）の実行ファイルを PATH より先に探さないように
+    env["NoDefaultCurrentDirectoryInExePath"] = "1"
     if defn.python_utf8:
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUTF8"] = "1"
@@ -97,9 +102,11 @@ def argv_for(defn: LoopDef, c: Command) -> list[str]:
         if exe is None:
             raise E.UsageError(f"コマンドが見つかりません: {c.argv[0]}")
         return [exe] + c.argv[1:]
+    sysdir = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"   # 名前だけで起動すると、起動したフォルダを先に探す
     if c.shell == "powershell":
-        return ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", PS_PREFIX + c.command]
-    return ["cmd.exe", "/d", "/s", "/c", c.command]
+        return [str(sysdir / "WindowsPowerShell" / "v1.0" / "powershell.exe"), "-NoProfile", "-NonInteractive",
+                "-ExecutionPolicy", "Bypass", "-Command", PS_PREFIX + c.command]
+    return [str(sysdir / "cmd.exe"), "/d", "/s", "/c", c.command]
 
 
 def run_all(defn: LoopDef, out_dir: Path | None, keys=None, runner=execjob.run) -> ExecRun:
@@ -114,7 +121,7 @@ def run_all(defn: LoopDef, out_dir: Path | None, keys=None, runner=execjob.run) 
         try:
             argv = argv_for(defn, c)
             r = runner(argv, timeout=c.timeout_s, keys=keys, cwd=str(cwd), env=child_env(defn, c))
-        except (FileNotFoundError, OSError) as e:
+        except (FileNotFoundError, OSError, E.UsageError) as e:   # AI がスクリプトを消した場合など
             if i == 0:
                 er.started = False
             er.results.append(CmdResult(c.label(), None, "", f"起動できませんでした: {e}", 0))

@@ -119,7 +119,7 @@ def allow_write(path: str, allow: list[str], protect: list[str] | None = None, s
     return Decision(True)
 
 
-def real_target(workspace: Path, path: str) -> Path:
+def real_target(workspace: Path, path: str, for_write: bool = True) -> Path:
     """ワークスペースの実パスと結合し、途中に名前を差し替えるリパースポイントが無いことを確かめる（8.4）。
     問題があれば ValueError（理由）。"""
     ws = Path(os.path.realpath(workspace))
@@ -141,6 +141,6 @@ def real_target(workspace: Path, path: str) -> Path:
     if target.exists():
         if not target.is_file():
             raise ValueError("ファイルではない")
-        if not os.access(target, os.W_OK) or (os.stat(target).st_file_attributes & stat.FILE_ATTRIBUTE_READONLY):
+        if for_write and (not os.access(target, os.W_OK) or (os.stat(target).st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)):
             raise ValueError("読み取り専用の属性がある")
     return target

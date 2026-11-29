@@ -108,7 +108,7 @@ def last_line(er: ExecRun) -> str:
     for text in (er.stderr, er.stdout):
         lines = [x.strip() for x in text.splitlines() if x.strip()]
         if lines:
-            return lines[-1][:80]
+            return lines[-1][:300]   # 伏せてから 80 文字に切る（prompt.history_text）
     return ""
 
 
@@ -121,7 +121,7 @@ def failure_key(defn: LoopDef, ev: Evaluation, er: ExecRun) -> str:
             parts.append(ev.signature or "")
         elif k == "regex":
             m = re.search(str(defn.raw["evaluate"]["same_failure"]["regex"]), er.stderr + "\n" + er.stdout, re.M)
-            parts.append(m.group(1) if m and m.groups() else (m.group(0) if m else ""))
+            parts.append(((m.group(1) if m.groups() else m.group(0)) or "") if m else "")
     return " | ".join(parts)
 
 

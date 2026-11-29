@@ -38,6 +38,9 @@ REASON_TEXT = {
     "too_large": "1 回の回答で書き換えられる大きさを超えました", "budget": "送信の予算か時間の上限に達しました",
     "rate_limited": "サイトの利用の上限に達しました", "login_required": "ログインが要ります", "selector_missing": "画面の操作に失敗しました",
     "interrupted": "取り消しました", "safety": "安全のために止めました", "write_failed": "書き込みに失敗しました",
+    "input_too_large": "送る本文が上限を超えました", "timeout": "回答の待ちが時間切れになりました",
+    "browser_crashed": "ブラウザが異常終了しました", "baseline_failed": "基準の実行ができませんでした",
+    "error": "エラーで止めました",
 }
 
 
@@ -99,7 +102,7 @@ def describe_change(segments: list) -> str:
         for line in s.text.split("\n"):
             t = line.strip().strip("*#>- ").strip()
             if t and not t.startswith("LLMC-") and not t.startswith("`"):
-                return t[:80]
+                return t[:300]   # 伏せてから切る（prompt.history_text）
     return ""
 
 
@@ -138,6 +141,7 @@ class Loop:
         self.conv_turns = 0
         self.conv_url: str | None = None
         self.sent_sha: dict = {}          # この会話で全文を送ったファイルの sha
+        self.seen: dict = {}              # この会話で AI にどう見せたか（full / omitted / partial。最後の見せ方）
         self.force_new_chat = False
         self.retried_new_chat = False
         self.file_hist: dict = {}         # path_key → {"rel", "target", "orig", "after": {n: bytes|None}, "last"}
@@ -169,7 +173,11 @@ class Loop:
         rd = self._rdir(n)
         before = S.scan(self.ws, self.defn.scan_exclude)
         guard = S.ProtectGuard(self.ws, self.defn.write_protect, self.defn.scan_exclude)
-        guard.before(before)
+        prot = list(before)
+        if getattr(before, "truncated", False):
+            self.err(f"ワークスペースのファイルが多いので、走査を {S.SCAN_MAX_FILES:,} 件で打ち切りました（変更禁止のパスは全部調べます）")
+            prot = sorted(set(prot) | set(S.protected_files(self.ws, self.defn.write_protect, self.defn.scan_exclude)))
+        guard.before(prot)
         fp0 = S.fingerprint(S.llmc_data_targets(self.cfg.paths))
         repeat = int(self.defn.metric["repeat"]) if self.defn.metric else 1
         runs = []
@@ -181,13 +189,16 @@ class Loop:
                 raise E.Cancelled("実行を取り消しました")
             if not er.started:
                 break
+        after = S.scan(self.ws, self.defn.scan_exclude)
+        prot_after = list(after)
+        if getattr(after, "truncated", False):
+            prot_after = sorted(set(prot_after) | set(S.protected_files(self.ws, self.defn.write_protect, self.defn.scan_exclude)))
+        restored, failed = guard.after(prot_after)   # 止める場合も、変更禁止のファイルは先に戻す
         fp1 = S.fingerprint(S.llmc_data_targets(self.cfg.paths))
         bad = S.changed_targets(fp0, fp1)
         if bad:
             raise E.SafetyStop("実行の間に llmc のデータか llmc 自身が変わったので止めます（E_LLMC_DATA_CHANGED）: "
                                + ", ".join(bad[:5]))
-        after = S.scan(self.ws, self.defn.scan_exclude)
-        restored, failed = guard.after(after)
         change = S.diff(before, after)
         ev = EV.judge(self.defn, runs)
         note = None
@@ -219,8 +230,8 @@ class Loop:
                 ev, runs, change, note = self._exec(0)
                 first = runs[0].results[0] if runs and runs[0].results else None
                 if not runs[0].started or (first is not None and first.timed_out):
-                    raise E.UsageError("基準の実行のコマンドを起動できないか、時間切れになりました。送信せずに止めます"
-                                       + (f"（{first.stderr.strip()[:200]}）" if first is not None and first.stderr.strip() else ""))
+                    raise _Stop("baseline_failed", "基準の実行のコマンドを起動できないか、時間切れになりました。送信せずに止めます"
+                                + (f"（{first.stderr.strip()[:200]}）" if first is not None and first.stderr.strip() else ""))
                 rec = EV.RoundRec(0, "baseline", evaluation=ev)
                 self.recs.append(rec)
                 if ev.success:
@@ -241,17 +252,22 @@ class Loop:
         except E.LocalLimit as e:
             reason, message = "budget", e.message
         except E.InputTooLarge as e:
-            reason, message = "too_large", e.message
+            reason, message = "input_too_large", e.message
         except E.SafetyStop as e:
             reason, message = "safety", e.message
         except E.SiteError as e:
             reason, message = "selector_missing", e.message
         except E.BrowserCrashed as e:
-            reason, message = "selector_missing", e.message
+            reason, message = "browser_crashed", e.message
         except E.TimeoutError_ as e:
-            reason, message = "selector_missing", e.message
+            reason, message = "timeout", e.message
         except E.WriteError as e:
             reason, message = "write_failed", e.message
+        except E.LlmcError as e:   # 途中で何が起きても、後始末（最良への戻し・記録）を通す
+            reason, message = "error", e.message
+        except Exception as e:  # noqa: BLE001
+            self.log("loop_crash", kind=type(e).__name__)
+            reason, message = "error", f"想定していないエラーで止めました（{type(e).__name__}）"
         return self._finish(reason, message)
 
     def _budget(self) -> None:
@@ -261,6 +277,11 @@ class Loop:
         if st.get("max_minutes") and self.now() - self.t0 > float(st["max_minutes"]) * 60:
             raise _Stop("budget", f"時間の上限（{st['max_minutes']} 分）に達しました")
 
+    def _budget_low(self) -> bool:
+        """残りの送信が少ないか（11 章。読み取り要求を受け付けず、1 ターンで終えてもらう）。予算そのものが小さいときは使わない。"""
+        total = int(self.defn.stop["max_sends"])
+        return total > 6 and total - self.n_sends <= 3
+
     def _wait_hourly(self) -> None:
         per_hour = int(self.defn.stop.get("max_sends_per_hour") or 0)
         if not per_hour:
@@ -268,7 +289,9 @@ class Loop:
         last_msg = 0.0
         while True:
             now = self.now()
-            recent = [t for t in self.send_times if t > now - 3600]
+            # run をまたいで数える（state\sends.jsonl。送信のボタンを押す前に記録している。11 章）
+            times = self.sends._times(now - 3600) if self.sends is not None else self.send_times
+            recent = sorted(t for t in times if t > now - 3600)
             if len(recent) < per_hour:
                 return
             wait = recent[0] + 3600 - now
@@ -389,7 +412,7 @@ class Loop:
         for f in self.defn.context_files:
             rel = norm_path(f)
             try:
-                p = real_target(self.ws, rel)
+                p = real_target(self.ws, rel, for_write=False)
                 raw = p.read_bytes()
             except (ValueError, OSError):
                 continue
@@ -425,6 +448,12 @@ class Loop:
             self.conv_url = ans.conversation_url
         for k, sha in sent.full.items():
             self.sent_sha[k] = sha
+            self.seen[k] = "full"
+        for k in sent.omitted:
+            self.seen[k] = "omitted"
+        for k in sent.partial:
+            if self.seen.get(k) != "full":   # 全文を見せた後の一部の読み取りは、全文を見たままとする
+                self.seen[k] = "partial"
         return ans
 
     def _new_chat_if_needed(self, n: int) -> bool:
@@ -440,7 +469,7 @@ class Loop:
             return True
         if need:
             self.chat.new_chat()
-            self.sent_sha, self.chat_chars, self.conv_turns = {}, 0, 0
+            self.sent_sha, self.seen, self.chat_chars, self.conv_turns = {}, {}, 0, 0
             self.force_new_chat = False
             self.err("新しい会話に移ります")
             return True
@@ -449,19 +478,27 @@ class Loop:
     def _round_parts(self, n: int, tid: str, long: bool, scale: float, hist_n: int | None, head_other: bool,
                      sent: P.Sent) -> list:
         d = self.defn
-        budget_low = int(d.stop["max_sends"]) - self.n_sends <= 3
+        budget_low = self._budget_low()
+        ctx = self._ctx_files()
+        # 先に、送る部分のすべてから値を集める（ログや履歴は伏せてから切るので、その前に文脈の秘密を知っておく）
+        try:
+            self.masker.collect(d.goal + "\n" + "\n".join(d.constraints), "request")
+            for f in ctx:
+                self.masker.collect(f.text, P.source_of(f.rel))
+        except M.PlaceholderPresent:
+            raise E.UsageError("送る中身に伏せ字の形（@@LLMC-MASK-）が元からあるので送れません（spec-security 4.4）") from None
         parts = [P.Part(rules.header(tid) + "\n\n", None), P.Part(P.rules_text(d, long) + "\n\n", None),
                  P.Part(P.task_text(d, n, self.limit_out) + "\n\n", "request", encode=True),
                  P.Part(P.paths_text(d, self.limit_out, budget_low) + "\n\n", None)]
         if self.last is not None:
             rec, runs, change, note = self.last
             parts.append(P.Part(P.result_text(rec.n, rec.evaluation, runs, d, change, scale, baseline=rec.kind == "baseline",
-                                              protect_note=note) + "\n\n", "exec", encode=True))
+                                              protect_note=note, masker=self.masker) + "\n\n", "done:exec", encode=True))
         if d.feedback.get("history") == "summary" and self.recs:
-            parts.append(P.Part(P.history_text(self.recs, self.best.n if self.best else None, d, hist_n) + "\n\n",
-                                "history", encode=True))
+            parts.append(P.Part(P.history_text(self.recs, self.best.n if self.best else None, d, hist_n, masker=self.masker)
+                                + "\n\n", "done:history", encode=True))
         parts.append(P.Part("## 現在のファイル（文脈）\n", None))
-        for f in self._ctx_files():
+        for f in ctx:
             k = path_key(f.rel)
             writable = matches(f.rel, d.write_allow) and not matches(f.rel, d.write_protect)
             if d.omit_unchanged and self.sent_sha.get(k) == f.sha:
@@ -470,7 +507,7 @@ class Loop:
                 continue
             state = None if k not in self.sent_sha else "changed"
             head = 50 if (head_other and not writable) else None
-            parts += P.ctx_parts(f, state, head)
+            parts += P.ctx_parts(f, state, head, masker=self.masker)
             if head is not None and len(f.text.split("\n")) > head:
                 sent.partial.add(k)
             else:
@@ -503,10 +540,9 @@ class Loop:
         files = {path_key(f.rel): f for f in self._ctx_files()}
         if resend:
             parts.append(P.Part("## 送り直すファイル（最新の全文）\n", None))
-            for k in sorted(resend):
-                f = files.get(k)
-                if f is None:
-                    f = self._read_file(k)
+            for rel in sorted(resend):
+                k = path_key(rel)
+                f = files.get(k) or self._read_file(rel)
                 if f is None:
                     continue
                 parts += P.ctx_parts(f, "changed" if k in self.sent_sha else None)
@@ -516,15 +552,19 @@ class Loop:
         parts.append(P.Part("\n" + rules.header(tid), None))
         return parts, sent
 
-    def _read_file(self, key: str) -> P.CtxFile | None:
-        for h in self.file_hist.values():
-            if path_key(h["rel"]) == key:
-                rel = h["rel"]
-                break
-        else:
+    def _can_send(self, rel: str) -> bool:
+        """送り直してよいファイル: 書き込みか読み取りを許したパスで、常時禁止・秘密の置き場所でないもの。"""
+        d = self.defn
+        if check_path(rel) or matches(rel, ALWAYS_DENY) or is_secret_file(rel, self.cfg.get("security.secret_files_allow") or []):
+            return False
+        return matches(rel, d.read_allow) or (matches(rel, d.write_allow) and not matches(rel, d.write_protect))
+
+    def _read_file(self, rel: str) -> P.CtxFile | None:
+        rel = norm_path(rel)
+        if not self._can_send(rel):
             return None
         try:
-            raw = real_target(self.ws, rel).read_bytes()
+            raw = real_target(self.ws, rel, for_write=False).read_bytes()
         except (ValueError, OSError):
             return None
         info = textfile.detect(raw, rel)
@@ -613,7 +653,7 @@ class Loop:
                 if not remaining:
                     remaining = [(op, x) for op, x in plan if op in ("write", "delete")]
                 ctx_keys = {path_key(f.rel) for f in self._ctx_files()}
-                resend = {path_key(x) for op, x in remaining if op == "write" and path_key(x) in ctx_keys}
+                resend = {x for op, x in remaining if op == "write" and path_key(x) in ctx_keys}
                 listing = "\n".join(f"- {op} \"{x}\"" for op, x in remaining)
                 parts, sent = self._followup_parts(tid, False, "前の回答は途中で切れました。計画のうち、まだ完成していない次の項目だけを、"
                                                    f"同じ書式（計画・ファイル・終了行）で書いてください。\n{listing}", resend)
@@ -648,17 +688,35 @@ class Loop:
             dels = dict(pending_del)
             for x in prop.deletes:
                 dels[path_key(x)] = x
+            if remaining is not None:
+                # 元の計画の全項目が揃ったときだけ書き込む（spec-file-protocol 6.7。全件か無しか）
+                missing = [(op, x) for op, x in remaining
+                           if path_key(x) not in (files if op == "write" else dels)]
+                if missing:
+                    if continues >= int(lim["continue_max"]):
+                        return Turn("protocol_error", code="E_NO_DONE")
+                    continues += 1
+                    pending, pending_del, remaining = files, dels, missing
+                    ctx_keys = {path_key(f.rel) for f in self._ctx_files()}
+                    listing = "\n".join(f"- {op} \"{x}\"" for op, x in missing)
+                    parts, sent = self._followup_parts(
+                        tid, False, "計画のうち、次の項目がまだ出ていません。この項目だけを、同じ書式（計画・ファイル・終了行）で書いてください。\n"
+                        + listing, {x for op, x in missing if op == "write" and path_key(x) in ctx_keys})
+                    continue
             try:
                 changes = self._accept(list(files.values()), list(dels.values()), sent, filler)
             except _Issue as i:
                 if i.stop:
                     return Turn("stop", reason=i.stop, message=i.message)
-                if i.code not in RETRY_CODES_RESEND:
+                # 送り直せるファイルがあるときだけ、出し直しの回数に数えない（送り直せないなら同じ依頼の繰り返しになる）
+                can_resend = i.code in RETRY_CODES_RESEND and any(
+                    self._read_file(x) is not None or path_key(x) in {path_key(f.rel) for f in self._ctx_files()} for x in i.resend)
+                if not can_resend:
                     if retries >= int(lim["retry_max"]):
                         return Turn("protocol_error", code=i.code)
                     retries += 1
                 pending, pending_del, remaining = {}, {}, None
-                parts, sent = self._followup_parts(tid, i.code not in RETRY_CODES_RESEND,
+                parts, sent = self._followup_parts(tid, not can_resend,
                                                    f"前の回答は採用できませんでした（{i.code}: {i.message}）。同じ依頼について、提案全体をもう一度書いてください。",
                                                    i.resend)
                 continue
@@ -668,7 +726,7 @@ class Loop:
         for e in prop.errors:
             if e.code == "E_ELIDED" and e.path:
                 try:
-                    size = len(real_target(self.ws, norm_path(e.path)).read_bytes().decode("utf-8", "replace"))
+                    size = len(real_target(self.ws, norm_path(e.path), for_write=False).read_bytes().decode("utf-8", "replace"))
                 except (ValueError, OSError):
                     continue
                 if size >= self.limit_out * ELIDED_NEAR:
@@ -678,7 +736,7 @@ class Loop:
     def _answer_reads(self, reqs: list, tid: str, done: int) -> tuple[list, P.Sent]:
         """読み取り要求に、許可した範囲だけ返す（spec-file-protocol 7 章）。"""
         d = self.defn
-        budget_low = int(d.stop["max_sends"]) - self.n_sends <= 3
+        budget_low = self._budget_low()
         extra, total = [], 0
         sent_full: dict = {}
         bodies: dict = {}
@@ -700,7 +758,7 @@ class Loop:
                 extra.append(P.denied_part(r.path, reason))
                 continue
             try:
-                p = real_target(self.ws, rel)
+                p = real_target(self.ws, rel, for_write=False)
                 raw = p.read_bytes()
             except (ValueError, OSError):
                 extra.append(P.denied_part(r.path, "not_found"))
@@ -709,7 +767,11 @@ class Loop:
             if info.kind != "text":
                 extra.append(P.denied_part(r.path, "binary"))
                 continue
-            lines = (info.text or "").split("\n")
+            k = path_key(rel)
+            # 全体を伏せてから行を選ぶ（切ってから伏せると、鍵の BEGIN 行や閉じる引用符が欠けて当たらない）。
+            # grep も伏せた後の文に当てる（伏せた値を部分一致で探り当てさせない）
+            masked = P.mask_whole(self.masker, info.text or "", P.source_of(rel))
+            lines = masked.split("\n")
             sel, rng = lines, None
             if r.grep:
                 g = r.grep.lower()
@@ -727,19 +789,18 @@ class Loop:
                 extra.append(P.denied_part(r.path, "too_large"))
                 continue
             if len(body) > left:
-                body, rng = body[:left], (rng or "") + "+cut"
+                cut_at = left
+                tok = body.rfind("@@LLMC-MASK-", 0, cut_at)
+                if tok >= 0 and body.find("@@", tok + 12) + 2 > cut_at:
+                    cut_at = tok   # 伏せ字の途中で切らない
+                body, rng = body[:cut_at], (rng + "+" if rng else "") + "cut"
             total += len(body)
             f = P.CtxFile(rel, raw, info)
-            k = path_key(rel)
+            extra += P.ctx_parts(f, None, masked_body=body, rng=rng)
             if rng is None:
-                extra += P.ctx_parts(f, None)
                 sent_full[k] = f.sha
                 bodies[k] = f.text
             else:
-                ff = P.CtxFile(rel, raw, textfile.TextInfo("text", info.encoding, info.newline, False, body))
-                parts = P.ctx_parts(ff, None)
-                parts[0] = P.Part(parts[0].text.replace(" masked=", f" range={rng} masked="), None)
-                extra += parts
                 partial.add(k)
         parts, sent = self._followup_parts(tid, False, "読み取り要求への返答です（下の LLMC-CTX）。読み取った内容を踏まえて、改めて提案全体を書いてください。"
                                            "読み取りと書き込みを同じ回答に混ぜないでください。", set(), extra)
@@ -769,23 +830,31 @@ class Loop:
                 raise _Issue("E_PATH_DENIED", f"{fb.path}: {e}") from None
             if target.resolve() == root or root in target.resolve().parents:
                 raise _Issue("E_PATH_DENIED", f"{fb.path}: llmc のデータの中には書けません")
+            if target.resolve() == d.path:   # ループ定義そのものは、write.allow に当たっても書かせない
+                raise _Issue("E_PROTECTED", f"{fb.path} はループ定義のファイルなので書けません")
             cur = target.read_bytes() if target.exists() else None
             info = None
             if cur is not None:
                 info = textfile.detect(cur, rel)
                 if info.kind != "text":
                     raise _Issue("E_BINARY_TARGET", f"{fb.path} はテキストのファイルではないので書けません")
-                if k in sent.partial:
-                    raise _Issue("E_PARTIAL_BASE", f"{fb.path} は一部だけを送ったファイルです。書き換えないでください", {k})
+                # この会話で AI にどう見せたかを、base の値によらず確かめる（一部だけ見せたファイルを全文で上書きさせない）
+                seen = self.seen.get(k)
                 base = (fb.base or "").lower()
-                if base in ("", "new"):
-                    code = "E_EXISTS_UNSEEN" if k not in sent.full and k not in sent.omitted and k not in self.sent_sha else "E_STALE_BASE"
-                    raise _Issue(code, f"{fb.path} は既にあります。最新の全文を送るので、base に sha を書いて書き換えてください", {k})
-                if base != P.sha8(cur):
-                    raise _Issue("E_STALE_BASE", f"{fb.path} の base が最新の sha と違います", {k})
-                if k in sent.omitted and k not in sent.full and d.resend_before_edit:
-                    raise _Issue("E_STALE_CONTEXT", f"{fb.path} は中身を省いて送ったファイルです。全文を送り直します", {k})
-            lines, _w = chars.restore_lines(fb.lines, filler)
+                if seen is None:
+                    raise _Issue("E_EXISTS_UNSEEN", f"{fb.path} は既にあり、まだ中身を送っていません。最新の全文を送るので、"
+                                 "それを踏まえて base に sha を書いて書き換えてください", {rel})
+                if seen == "partial":
+                    raise _Issue("E_PARTIAL_BASE", f"{fb.path} は一部だけを送ったファイルです。全文を送るので、それを踏まえて書き換えてください", {rel})
+                if base in ("", "new") or base != P.sha8(cur):
+                    raise _Issue("E_STALE_BASE", f"{fb.path} の base が最新の sha と違います（既にあるファイルは、送られた sha を base に書く）", {rel})
+                if seen == "omitted" and d.resend_before_edit:
+                    raise _Issue("E_STALE_CONTEXT", f"{fb.path} は中身を省いて送ったファイルです。全文を送り直します", {rel})
+            lines, rw = chars.restore_lines(fb.lines, filler)
+            unknown = next((w["codes"] for w in rw if w["code"] == "W_UNKNOWN_PLACEHOLDER"), None)
+            if unknown:
+                raise _Issue("E_UNKNOWN_PLACEHOLDER", f"{fb.path} に知らない代わりの記号 ⟦U+{unknown[0]}⟧ があります。"
+                             "⟦U+ の記号は、送られたものだけを1文字も変えずに書き返してください")
             text = "\n".join(lines)
             loose_ok = {m.group(0) for m in M.LOOSE_TOKEN_RE.finditer(info.text or "")} if info else set()
             good, bad = M.find_tokens(text)
@@ -813,8 +882,9 @@ class Loop:
                 data = textfile.render(text.split("\n"), rel, info)
             except textfile.Utf16NotSupported:
                 raise _Issue("E_BINARY_TARGET", f"{fb.path} は UTF-16 です。v1 は書けません") from None
-            except textfile.EncodeError as e:
-                raise _Issue("E_ENCODING", f"{fb.path}: {e}") from None
+            except textfile.EncodeError as e:   # 文字そのものは示さない（伏せ字を戻した後の、秘密の値の 1 文字でありうる）
+                raise _Issue("E_ENCODING", f"{fb.path} の {e.line} 行目に、このファイルの文字コードで表せない文字"
+                             f"（U+{ord(e.ch):04X}）があります") from None
             if cur == data:
                 continue
             changes.append(writer.Change(rel, target, data, orig=cur, existed=cur is not None))
@@ -833,6 +903,8 @@ class Loop:
                 raise _Issue("E_PATH_DENIED", f"{x}: {e}") from None
             if not target.is_file():
                 raise _Issue("E_PATH_DENIED", f"{x} はありません")
+            if target.resolve() == d.path:
+                raise _Issue("E_PROTECTED", f"{x} はループ定義のファイルなので消せません")
             changes.append(writer.Change(rel, target, None, orig=target.read_bytes(), existed=True))
         return changes
 
@@ -853,7 +925,12 @@ class Loop:
         want = self._target_state(n)
         changes, conflicts = [], []
         for k, h in self.file_hist.items():
-            target = h["target"]
+            try:
+                target = real_target(self.ws, h["rel"])   # 実行の間に途中をジャンクションに差し替えられていないか、確かめ直す
+            except ValueError as e:
+                conflicts.append(h["rel"])
+                self.err(f"{h['rel']} は戻しません: {e}")
+                continue
             cur = target.read_bytes() if target.exists() else None
             if cur != h["last"]:
                 conflicts.append(h["rel"])       # ループの間に人が直した（10.1）
@@ -912,7 +989,9 @@ class Loop:
 
 
 def exit_for(reason: str) -> E.Exit:
-    return {"success": E.Exit.OK, "max_rounds": E.Exit.OK, "no_improve": E.Exit.LOOP_STOPPED, "same_failure": E.Exit.LOOP_STOPPED,
+    return {"input_too_large": E.Exit.INPUT_TOO_LARGE, "timeout": E.Exit.TIMEOUT, "browser_crashed": E.Exit.BROWSER_CRASHED,
+            "baseline_failed": E.Exit.USAGE, "error": E.Exit.ERROR,
+            "success": E.Exit.OK, "max_rounds": E.Exit.OK, "no_improve": E.Exit.LOOP_STOPPED, "same_failure": E.Exit.LOOP_STOPPED,
             "no_proposal": E.Exit.LOOP_STOPPED, "budget": E.Exit.LOOP_STOPPED, "protocol_error": E.Exit.PROTOCOL_ERROR,
             "too_large": E.Exit.TOO_LARGE, "rate_limited": E.Exit.RATE_LIMITED, "login_required": E.Exit.LOGIN_REQUIRED,
             "selector_missing": E.Exit.SITE_ERROR, "interrupted": E.Exit.CANCELLED, "safety": E.Exit.SAFETY_STOP,

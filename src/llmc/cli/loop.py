@@ -121,7 +121,9 @@ def run_loop(args, cfg, log, run_id: str, out: console.Out) -> dict:
     if code != E.Exit.OK:
         cls = {E.Exit.LOOP_STOPPED: E.LoopStopped, E.Exit.PROTOCOL_ERROR: E.ProtocolError, E.Exit.TOO_LARGE: E.TooLarge,
                E.Exit.RATE_LIMITED: E.RateLimited, E.Exit.LOGIN_REQUIRED: E.LoginRequired, E.Exit.SITE_ERROR: E.SiteError,
-               E.Exit.CANCELLED: E.Cancelled, E.Exit.SAFETY_STOP: E.SafetyStop}.get(code, E.LlmcError)
+               E.Exit.CANCELLED: E.Cancelled, E.Exit.SAFETY_STOP: E.SafetyStop, E.Exit.INPUT_TOO_LARGE: E.InputTooLarge,
+               E.Exit.TIMEOUT: E.TimeoutError_, E.Exit.BROWSER_CRASHED: E.BrowserCrashed,
+               E.Exit.USAGE: E.UsageError}.get(code, E.LlmcError)
         raise cls(result["stop_message"], detail={"partial": result})
     return result
 

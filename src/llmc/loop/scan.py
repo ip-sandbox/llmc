@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import os
 import site
+import stat
 import sys
 from pathlib import Path
 
@@ -27,26 +28,68 @@ def _sha(p: Path) -> str | None:
         return None
 
 
+def _is_reparse(p: str) -> bool:
+    """ジャンクション・シンボリックリンクなど（Python 3.11 の os.walk はジャンクションをたどってしまう）。"""
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return True
+    return bool(getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT) or stat.S_ISLNK(st.st_mode)
+
+
+class Truncated(dict):
+    """走査を件数の上限で打ち切った結果（truncated が True）。"""
+    truncated = False
+
+
+_hash_cache: dict = {}   # (絶対パス, 大きさ, 更新時刻) → ハッシュ。毎ラウンド 2 回の走査で、変わっていないファイルを読み直さない
+
+
 def scan(ws: Path, exclude: list[str]) -> dict:
-    """{相対パス: (大きさ, 更新時刻, ハッシュ（1 MB 以下だけ）)}。"""
-    out: dict = {}
+    """{相対パス: (大きさ, 更新時刻, ハッシュ（1 MB 以下だけ）)}。リパースポイントはたどらない。"""
+    out = Truncated()
     for root, dirs, files in os.walk(ws):
         rel_root = os.path.relpath(root, ws).replace("\\", "/")
         rel_root = "" if rel_root == "." else rel_root + "/"
         dirs[:] = [d for d in dirs if not matches(rel_root + d + "/", exclude)
-                   and not os.path.islink(os.path.join(root, d))]
+                   and not _is_reparse(os.path.join(root, d))]
         for f in files:
             rel = rel_root + f
             if matches(rel, exclude):
                 continue
             p = Path(root) / f
             try:
-                st = p.stat()
+                st = os.lstat(p)
             except OSError:
                 continue
-            out[rel] = (st.st_size, st.st_mtime_ns, _sha(p) if st.st_size <= HASH_MAX else None)
+            if getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                continue
+            h = None
+            if st.st_size <= HASH_MAX:
+                key = (str(p), st.st_size, st.st_mtime_ns)
+                h = _hash_cache.get(key)
+                if h is None:
+                    h = _sha(p)
+                    if len(_hash_cache) > 4 * SCAN_MAX_FILES:
+                        _hash_cache.clear()
+                    _hash_cache[key] = h
+            out[rel] = (st.st_size, st.st_mtime_ns, h)
             if len(out) >= SCAN_MAX_FILES:
+                out.truncated = True
                 return out
+    return out
+
+
+def protected_files(ws: Path, patterns: list[str], exclude: list[str]) -> list[str]:
+    """変更禁止のパスに当たるファイル（走査を打ち切ったときにも、これだけは必ず調べる）。"""
+    if not patterns:
+        return []
+    out = []
+    for root, dirs, files in os.walk(ws):
+        rel_root = os.path.relpath(root, ws).replace("\\", "/")
+        rel_root = "" if rel_root == "." else rel_root + "/"
+        dirs[:] = [d for d in dirs if not matches(rel_root + d + "/", exclude) and not _is_reparse(os.path.join(root, d))]
+        out += [rel_root + f for f in files if matches(rel_root + f, patterns)]
     return out
 
 
@@ -142,7 +185,8 @@ def fingerprint(targets: list[Path]) -> dict:
         except OSError:
             fp[str(p)] = None
             continue
-        fp[str(p)] = (st.st_size, st.st_mtime_ns)
+        # 更新時刻は戻せるので、中身のハッシュも比べる（spec-security 7.2）
+        fp[str(p)] = (st.st_size, st.st_mtime_ns, _sha(p) if st.st_size <= HASH_MAX else None)
     return fp
 
 

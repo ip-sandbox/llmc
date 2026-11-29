@@ -480,3 +480,262 @@ def test_delta_and_median(ws):
 def test_decode_auto():
     assert X.decode("日本".encode("utf-8"), "auto") == "日本"
     assert X.decode("日本".encode("cp932"), "auto") == "日本"
+    assert X.decode("a\r\nb".encode("utf-8"), "auto") == "a\nb"
+    assert X.decode("日本".encode("utf-8")[:-1], "auto").startswith("日")   # 切り詰めで最後の文字が欠けた
+
+
+# ---------------------------------------------------------------- レビューの指摘（M3）
+
+def read_step(path, extra=""):
+    def step(p):
+        t = tid_of(p)
+        return [Segment("code", f'LLMC-PLAN id={t} read="{path}"\nLLMC-READ id={t} path="{path}"{extra}'),
+                Segment("code", f"LLMC-DONE v=1 id={t}")]
+    return step
+
+
+def done_only(p):
+    return [Segment("code", f"LLMC-DONE v=1 id={tid_of(p)}")]
+
+
+def test_partially_read_file_cannot_be_overwritten(ws, cfg):
+    """一部だけ読ませたファイルは、正しい sha を付けても全文としては書き換えさせない（高 1）。"""
+    big = "".join(f"line{i}: {i}\n" for i in range(100))
+    (ws / "docs" / "big.yaml").write_text(big, encoding="utf-8")
+
+    def f(d):
+        d["write"]["allow"] = [CFG, "docs/big.yaml"]
+        d["write"]["protect"] = ["bench.py"]
+        d["stop"]["max_rounds"] = 1
+    edit_def(ws, f)
+
+    def overwrite(p):
+        assert "range=head=5" in p
+        s = re.findall(r'LLMC-CTX path="docs/big.yaml" sha=(\w+)', p)[-1]
+        return answer(tid_of(p), {"docs/big.yaml": (s, "line0: 99")})
+
+    def after(p):
+        assert "E_PARTIAL_BASE" in p and "line99: 99" in p      # 全文を送り直した
+        return done_only(p)
+    loop, chat = make_loop(ws, cfg, [read_step("docs/big.yaml", " head=5"), overwrite, after])
+    loop.run()
+    assert (ws / "docs" / "big.yaml").read_text(encoding="utf-8") == big
+
+
+def _two_files(ws):
+    (ws / "config" / "b.yaml").write_text("# 架空\nb: 1\n", encoding="utf-8")
+
+    def f(d):
+        d["context"]["files"] = [CFG, "config/b.yaml"]
+        d["write"]["allow"] = ["config/*.yaml"]
+        d["stop"]["max_rounds"] = 1
+        d["limits"] = {"continue_max": 2}
+    edit_def(ws, f)
+
+
+def part1(p):
+    return answer(tid_of(p), {CFG: (sha_of(p), set_value(p, "workers", 4))}, done=False, plan=[CFG, "config/b.yaml"])
+
+
+def test_continuation_without_the_rest_writes_nothing(ws, cfg):
+    """続きの回答で計画の残りが揃わなければ、何も書かない（高 2）。"""
+    _two_files(ws)
+    orig = (ws / CFG).read_bytes()
+    loop, chat = make_loop(ws, cfg, [part1, done_only, done_only])
+    r = loop.run()
+    assert loop.recs[-1].kind == "protocol_error" and loop.recs[-1].code == "E_NO_DONE"
+    assert (ws / CFG).read_bytes() == orig and "b: 1" in (ws / "config" / "b.yaml").read_text(encoding="utf-8")
+    assert "次の項目がまだ出ていません" in chat.prompts[2]
+    assert r["rounds"] == 1
+
+
+def test_continuation_asks_again_for_missing_items(ws, cfg):
+    _two_files(ws)
+
+    def part2(p):
+        return answer(tid_of(p), {"config/b.yaml": (sha_of(p, "config/b.yaml"), "# 架空\nb: 2")})
+    loop, chat = make_loop(ws, cfg, [part1, done_only, part2])
+    loop.run()
+    assert "b: 2" in (ws / "config" / "b.yaml").read_text(encoding="utf-8")
+    assert re.search(r"^\s*workers: 4$", (ws / CFG).read_text(encoding="utf-8"), re.M)
+
+
+def test_mask_like_text_in_description_does_not_break_next_round(ws, cfg):
+    """説明文に伏せ字の形があっても、次のラウンドの組み立てで止まらない（高 3）。"""
+    edit_def(ws, lambda d: d["stop"].update(max_rounds=2))
+    loop, chat = make_loop(ws, cfg, [tune("workers", 4, "@@LLMC-MASK-0001@@ を変えた"), tune("workers", 8)])
+    r = loop.run()
+    assert r["rounds"] == 2 and r["stop_reason"] == "max_rounds"
+    assert "@@LLMC-MASK_0001@@" in chat.prompts[1]
+
+
+def test_unknown_placeholder_is_refused(ws, cfg):
+    edit_def(ws, lambda d: d["stop"].update(max_rounds=1))
+
+    def bad(p):
+        return answer(tid_of(p), {CFG: (sha_of(p), set_value(p, "workers", 4) + "\n# ⟦U+2603⟧")})
+
+    def good(p):
+        assert "E_UNKNOWN_PLACEHOLDER" in p
+        return tune("workers", 4)(p)
+    loop, chat = make_loop(ws, cfg, [bad, good])
+    loop.run()
+    assert "⟦U+" not in (ws / CFG).read_text(encoding="utf-8")
+
+
+def test_unexpected_error_still_restores_and_records(ws, cfg):
+    """途中で想定していないエラーが起きても、後始末（戻しと記録）を通す（高 3）。"""
+    edit_def(ws, lambda d: d["stop"].update(max_rounds=2))
+    orig = (ws / CFG).read_bytes()
+    loop, chat = make_loop(ws, cfg, [tune("workers", 4)])
+    real_exec = loop._exec
+
+    def boom(n):
+        if n == 1:
+            raise RuntimeError("架空の故障")
+        return real_exec(n)
+    loop._exec = boom
+    r = loop.run()
+    assert r["stop_reason"] == "error" and exit_for("error") == E.Exit.ERROR
+    assert (ws / CFG).read_bytes() == orig                      # 書いたものを元に戻した
+    assert (loop.run_dir / "summary.md").exists()
+
+
+def test_failure_key_without_group_match(ws):
+    def f(d):
+        d["evaluate"]["same_failure"] = {"by": ["regex"], "regex": "(?:ERROR: (\\w+))?"}
+    edit_def(ws, f)
+    defn = D.load(ws / "loop.yaml")
+    er = X.ExecRun([X.CmdResult("b", 1, "", "x", 0.1)])
+    assert EV.failure_key(defn, EV.judge(defn, [er]), er) == ""
+
+
+def test_secrets_are_masked_before_tail_is_taken(ws, cfg):
+    """一部だけ返すときも、全体を伏せてから切る（高 4）。"""
+    key = "\n".join(["-----BEGIN PRIVATE KEY-----", "MIIEvKAKUUKEYDATA1", "MIIEvKAKUUKEYDATA2", "-----END PRIVATE KEY-----"])
+    (ws / "docs" / "notes.txt").write_text("memo\n" + key + "\n", encoding="utf-8")
+    edit_def(ws, lambda d: d["stop"].update(max_rounds=1))
+
+    def after(p):
+        assert "KAKUUKEYDATA" not in p and "@@LLMC-MASK-" in p
+        return done_only(p)
+    loop, chat = make_loop(ws, cfg, [read_step("docs/notes.txt", " tail=2"), after])
+    loop.run()
+
+
+def test_log_secret_is_masked_before_trimming(ws, cfg):
+    def f(d):
+        line = "x" * 2500 + ' password: "kakuu-pass-1234" ' + "y" * 10
+        d["run"]["commands"] = [{"argv": [sys.executable, "-c", f"print('{line}')"]}]
+        del d["evaluate"]["metric"]
+        d["evaluate"]["success"] = {"exit_code": 1}
+        d["stop"]["max_rounds"] = 1
+    edit_def(ws, f)
+
+    def step(p):
+        assert "kakuu-pass-1234" not in p and "文字を省略" in p
+        return done_only(p)
+    loop, chat = make_loop(ws, cfg, [step])
+    loop.run()
+
+
+def test_shell_commands_use_absolute_system_paths(ws):
+    defn = D.load(ws / "loop.yaml")
+    c = D.Command(argv=None, shell="cmd", command="python bench.py")
+    argv = X.argv_for(defn, c)
+    assert Path(argv[0]).is_absolute() and argv[0].lower().endswith("system32\\cmd.exe")
+    assert X.child_env(defn, c, {})["NoDefaultCurrentDirectoryInExePath"] == "1"
+
+
+def test_existing_file_outside_context_is_sent_before_edit(ws, cfg):
+    """文脈に無い既存のファイルを書こうとしたら、全文を送ってから書かせる（中 6）。"""
+    (ws / "config" / "b.yaml").write_text("# 架空\nb: 1\n", encoding="utf-8")
+
+    def f(d):
+        d["write"]["allow"] = ["config/*.yaml"]
+        d["stop"]["max_rounds"] = 1
+        d["on_finish"]["restore"] = "last"   # 指標は変わらないので、best だと基準に戻る
+    edit_def(ws, f)
+
+    def blind(p):
+        return answer(tid_of(p), {"config/b.yaml": ("new", "b: 2")})
+
+    def informed(p):
+        assert "E_EXISTS_UNSEEN" in p and 'LLMC-CTX path="config/b.yaml"' in p
+        return answer(tid_of(p), {"config/b.yaml": (sha_of(p, "config/b.yaml"), "# 架空\nb: 2")})
+    loop, chat = make_loop(ws, cfg, [blind, informed])
+    loop.run()
+    assert "b: 2" in (ws / "config" / "b.yaml").read_text(encoding="utf-8")
+
+
+def test_readonly_context_file_is_still_sent(ws, cfg):
+    import os
+    import stat
+    p = ws / "docs" / "hints.md"
+    edit_def(ws, lambda d: (d["context"].update(files=[CFG, "docs/hints.md"]), d["stop"].update(max_rounds=1)))
+    os.chmod(p, stat.S_IREAD)
+    try:
+        def step(prompt):
+            assert 'LLMC-CTX path="docs/hints.md"' in prompt
+            return done_only(prompt)
+        loop, chat = make_loop(ws, cfg, [step])
+        loop.run()
+    finally:
+        os.chmod(p, stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_scan_does_not_follow_junctions(tmp_path):
+    import _winapi
+    from llmc.loop import scan as S
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.txt").write_text("外", encoding="utf-8")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "a.txt").write_text("a", encoding="utf-8")
+    _winapi.CreateJunction(str(outside), str(ws / "link"))
+    assert set(S.scan(ws, [])) == {"a.txt"}
+
+
+def test_definition_file_is_never_written(ws, cfg):
+    def f(d):
+        d["write"]["allow"] = ["*.yaml", CFG]
+        d["write"]["protect"] = ["bench.py"]
+        d["stop"]["max_rounds"] = 1
+    edit_def(ws, f)
+
+    def bad(p):
+        return answer(tid_of(p), {"loop.yaml": ("new", "llmc_loop: 1")})
+
+    def good(p):
+        assert "E_PROTECTED" in p or "E_EXISTS_UNSEEN" in p
+        return done_only(p)
+    before = (ws / "loop.yaml").read_bytes()
+    loop, chat = make_loop(ws, cfg, [bad, good, done_only])
+    loop.run()
+    assert (ws / "loop.yaml").read_bytes() == before
+
+
+def test_approval_covers_evaluate_and_limits(ws, cfg):
+    h1 = D.approval_hash(D.load(ws / "loop.yaml"), cfg)
+    edit_def(ws, lambda d: d["evaluate"]["success"].update(exit_code=1))
+    assert D.approval_hash(D.load(ws / "loop.yaml"), cfg) != h1
+
+
+def test_validate_warns_for_broad_write_allow(ws, cfg):
+    edit_def(ws, lambda d: d["write"].update(allow=["**"]))
+    notes = D.check(D.load(ws / "loop.yaml"), cfg, load_profile("copilot-m365", cfg.paths))
+    assert any("x.ps1" in n or "conftest.py" in n for n in notes)
+
+
+def test_exit_codes_for_site_errors():
+    assert exit_for("input_too_large") == E.Exit.INPUT_TOO_LARGE
+    assert exit_for("timeout") == E.Exit.TIMEOUT and exit_for("browser_crashed") == E.Exit.BROWSER_CRASHED
+
+
+def test_baseline_failure_finishes_cleanly(ws, cfg):
+    edit_def(ws, lambda d: d["run"]["commands"][0].update(argv=[sys.executable, "-c", "import time; time.sleep(5)"], timeout_s=1))
+    loop, chat = make_loop(ws, cfg, [])
+    r = loop.run()
+    assert r["stop_reason"] == "baseline_failed" and r["sends"] == 0
+    assert (loop.run_dir / "summary.md").exists()
