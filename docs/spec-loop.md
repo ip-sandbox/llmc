@@ -5,7 +5,7 @@
 ## 1. 範囲と前提
 
 - UC3「ファイル出力と実行結果フィードバックのループ」の動きを定める。ループ定義、ラウンドの状態遷移、プロンプトの組み立て、回答の扱い、実行器、評価、記録、最良の状態への戻し、再開、利用量の予算
-- ファイルの書式・解析・書き込みの手順は spec-file-protocol、画面操作は spec-browser-driver、規則の文面は spec-agent、マスキングと脅威モデルは spec-security（未作成）に従う。本書はそれらを**どの順に、どの条件で使うか**を定める
+- ファイルの書式・解析・書き込みの手順は spec-file-protocol、画面操作は spec-browser-driver、規則の文面は spec-agent、マスキングと脅威モデルは spec-security に従う。本書はそれらを**どの順に、どの条件で使うか**を定める
 - UC4（コーディングループ）は、UC3 のループ定義で書ける（付録 A）
 - PoC で分かった制約のうち、ループの設計に効くもの
 
@@ -448,8 +448,6 @@ stateDiagram-v2
 ## 15. 未決事項
 
 - 分割の出力（A）・範囲の置き換え（B）は v2 の候補（spec-file-protocol 11.1）。v1 は拒否で確定
-- マスクの対応表の暗号化の方式（DPAPI など。spec-security）
-- `write.content_deny` を内蔵するか、検査用のコマンドに任せるか（spec-security）
 - 終了コードの体系（spec-shell-integration）
 
 ---

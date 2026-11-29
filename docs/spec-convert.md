@@ -5,7 +5,7 @@
 ## 1. 範囲と前提
 
 - UC5「ファイル変換・生成の依頼」の動きを定める。具体的には、コマンド、方式の選び方、入力の渡し方、規則の文面、スクリプトの実行と承認、出力の検証、保存、レシピ、記録
-- ファイルの書式・解析・書き込みの手順は spec-file-protocol に従う。実行器は spec-loop 7 章、規則の原本は spec-agent、画面操作は spec-browser-driver、マスキングと脅威モデルは spec-security（未作成）に従う
+- ファイルの書式・解析・書き込みの手順は spec-file-protocol に従う。実行器は spec-loop 7 章、規則の原本は spec-agent、画面操作は spec-browser-driver、マスキングと脅威モデルは spec-security に従う
 - PoC で分かった制約のうち、変換の設計に効くもの
 
 | 制約 | 値（PoC） | 本書での扱い |
