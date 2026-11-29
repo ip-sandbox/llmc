@@ -9,7 +9,7 @@
 | **M1** | **組織版で `llmc ask` の単発の往復**（ファイルは書かない） | spec-runtime、spec-auth、spec-browser-driver、spec-security（マスキング）、spec-shell-integration | 組織の PC で `llmc ask "..."`、`git diff \| llmc ask`（cmd.exe）、`llmc ask -i x.py`、`--json` が動き、回答が stdout に出る。`llmc login`・`llmc doctor` が動く |
 | M2 | 書式の解析と書き込み（`ask -o`、変換の方式 A）、ジャーナル、`llmc undo` | spec-file-protocol、spec-agent、spec-convert | 架空のファイルで、書き込み・拒否・`undo` が通る。**M1 は済（2026-11-29、組織の PC で確認）**。M2 の続きの依頼（spec-file-protocol 6.7）は、作り直しの依頼で代える（変換は出力が 1 つなので） |
 | M3 | ループ（UC3） | spec-loop | PoC-7 と同じ 10 ラウンドが、本体で通る（`examples/loop-tune-config`）。範囲は 1.3。**済（2026-11-29、組織の PC で確認。最良はラウンド 8 の throughput 1650）** |
-| M4 | 対話のセッションと TUI（UC1） | spec-tui（未作成） | 引数なしの `llmc` で、ブラウザを開いたまま続けて使える |
+| M4 | 対話のセッションと TUI（UC1） | spec-tui | 引数なしの `llmc` で、ブラウザを開いたまま続けて使える |
 | M5 | 変換の方式 C とレシピ、方式 B と添付 | spec-convert | 3 種類の依頼（spec-convert 13 章）が通る |
 | M6 | 人が送信する方式（個人版） | spec-browser-driver 13 章 | 個人版で `ask` とループが通る |
 
@@ -58,12 +58,12 @@ M3 の後に回すもの:
 
 ### 1.4 M4 の前に決めたこと（対話のセッション）
 
-M3 は済（2026-11-29、PR #4）。画面の案を利用者に示して、次のとおり決めた（2026-11-29、利用者）。詳しくは spec-tui に書く（PoC-9 の後）。
+M3 は済（2026-11-29、PR #4）。画面の案を利用者に示して、次のとおり決めた（2026-11-29、利用者）。詳しくは spec-tui に書いた（PoC-9 の後）。
 
 - 画面の形: Claude Code や Codex のように、ふつうのターミナルの中で上から順に出していく（画面全体を切り替えない。スクロールで見返せて、コピーできる）
 - ライブラリ: 入力欄は prompt_toolkit、表示（Markdown・コードの色・差分・生成中の表示）は Rich。Textual は使わない（画面全体を切り替える形で、Windows では前の表示を残す形が使えないため）。スレッドは使わない（入力は手が空いている間だけ。生成中はメインのスレッドで、ドライバを見る合間に表示を書き換える）
-- 使うターミナル: 組織の PC の古いコマンドプロンプトの窓（Windows Terminal ではない）
-- 送信は Enter、改行は Alt+Enter（Ctrl+J も効く）。古い窓で Alt+Enter が全画面の切り替えに取られるかは PoC-9 で確かめる
+- 使うターミナル: 組織の PC のコマンドプロンプト。PoC-9 で、Windows Terminal の中で動いていると分かった
+- 送信は Enter、改行は Ctrl+Enter（Ctrl+J も効く）。はじめ Alt+Enter としたが、PoC-9 で Windows Terminal の全画面の切り替えに取られたので変えた（利用者）
 - 範囲: 対話（新しいチャット・続き）、`@ファイル`・`/run`・`/paste`、書き出しと読み取りの確認と `/undo`、履歴（`/chats`・`/resume`）、`/login`・`/quit`。`/convert`・`/loop` は単発のコマンドと同じ処理と表示を呼ぶ
 - 依存に `rich` と `prompt_toolkit` を足す（組織の PC で pip で入れられる）
 
@@ -86,5 +86,5 @@ M3 は済（2026-11-29、PR #4）。画面の案を利用者に示して、次�
 ## 3. M1 の後に書く仕様書
 
 - test-plan: M1 のテストの形を元に書く
-- spec-tui: M4 の前に書く
+- spec-tui: M4 の前に書く（**済**、2026-11-29）
 - open-questions: 組織の規程（添付、方式 B、チャットの履歴の保存期間）など、利用者や組織に確かめることをまとめる
