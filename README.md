@@ -77,6 +77,20 @@ Copy-Item -Recurse .\examples\loop-tune-config $env:TEMP\llmc-loop-example
 - Ctrl+C で止めると、後始末（最良の状態への戻し）をしてから終わります
 - 終了コード: 目標の達成か最大ラウンド数で 0、改善が止まった・同じ失敗が続いたなどで 33、書式の誤りが続いたら 30（[docs/spec-shell-integration.md](docs/spec-shell-integration.md)）
 
+## データの置き場所
+
+llmc のデータ（設定の `config.yaml`、ブラウザのプロファイル、実行の記録 `runs\`、会話の履歴 `history\` など）は、既定で `%LOCALAPPDATA%\llmc\` に置きます。別の場所にしたいときは、環境変数 `LLMC_HOME` に**絶対パス**を設定します（[docs/spec-security.md](docs/spec-security.md) 5.1.1）。
+
+```powershell
+[Environment]::SetEnvironmentVariable("LLMC_HOME", "D:\llmc-data", "User")   # 設定した後に開いたターミナルから有効
+.\.venv\Scripts\llmc.exe doctor                                              # 「データの置き場所: LLMC_HOME で指定」と出る
+```
+
+- データ全部の置き場所が変わります（`runs\` だけを動かすことはできません）。新しい場所ではログインからやり直しです。続けて使うなら、llmc を動かしていない間に、古いフォルダの中身を移してください
+- **llmc 専用の新しいフォルダ**を指定してください。llmc はそのフォルダの権限を、本人と SYSTEM だけに書き換えます
+- OneDrive の同期の中、作業リポジトリの中、ネットワーク上の場所（`\\server\share`）には置かないでください。相対パスとネットワーク上の場所は、誤りとして止めます
+- 元に戻すときは、`[Environment]::SetEnvironmentVariable("LLMC_HOME", $null, "User")`
+
 ## 安全について
 
 [docs/spec-security.md](docs/spec-security.md) の 10 章「残るリスク」を読んでください。特に、送った本文と回答はチャットの履歴に組織の保存期間で残ります。個人版の Copilot は、`%LOCALAPPDATA%\llmc\config.yaml` で許可しない限り使えません。

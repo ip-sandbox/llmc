@@ -26,6 +26,9 @@ def run_doctor(args, cfg, out) -> dict:
         checks.append(_check("Playwright", pv.startswith("1.65"), pv))
     except Exception as e:  # noqa: BLE001
         checks.append(_check("Playwright", False, type(e).__name__))
+    # 置き場所はパスを出さない（利用者名を含むため）。LLMC_HOME で変えたかどうかだけ（spec-security 5.1.1）
+    checks.append(_check("データの置き場所", True,
+                         "LLMC_HOME で指定" if os.environ.get("LLMC_HOME") else "既定（%LOCALAPPDATA%\\llmc）"))
     edge = [Path(os.environ.get(k, "")) / "Microsoft/Edge/Application/msedge.exe" for k in ("ProgramFiles(x86)", "ProgramFiles")]
     checks.append(_check("Edge", any(p.exists() for p in edge) or bool(shutil.which("msedge")), ""))
     if root.exists():

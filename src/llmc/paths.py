@@ -22,15 +22,27 @@ def new_run_id(now: float | None = None) -> str:
     return time.strftime("%Y%m%d-%H%M%S", t) + "-" + new_token()
 
 
+def home_from_env(value: str) -> Path:
+    """`LLMC_HOME` の値を確かめる（spec-security 5.1.1）。絶対パスで、ネットワーク上の場所でないこと。"""
+    from .errors import UsageError
+    v = value.strip().strip('"')
+    if v.startswith(("\\\\", "//")):
+        raise UsageError(f"LLMC_HOME にネットワーク上の場所は使えません（この PC のドライブにしてください）: {v}")
+    p = Path(v)
+    if not p.is_absolute():
+        raise UsageError(f"LLMC_HOME は絶対パスで指定してください（例 D:\\llmc-data）: {v}")
+    return p
+
+
 @dataclass(frozen=True)
 class Paths:
     root: Path
 
     @classmethod
     def default(cls) -> "Paths":
-        override = os.environ.get("LLMC_HOME")  # テストと、利用者が置き場所を変えたいときだけ
+        override = os.environ.get("LLMC_HOME")  # データの置き場所を変える（spec-security 5.1.1）
         if override:
-            return cls(Path(override))
+            return cls(home_from_env(override))
         base = os.environ.get("LOCALAPPDATA")
         if not base:
             raise RuntimeError("LOCALAPPDATA が見つかりません（Windows で使ってください）")
