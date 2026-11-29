@@ -215,26 +215,42 @@ def c_stop(a, rep):
         s.page.locator(R.SEND_BTN).first.click(timeout=10000)
         t0 = time.time()
         res = {"stop_found": False}
+        labels = lambda: s.page.evaluate(STOP_LABELS_JS)  # noqa: E731  名前に「停止」を含むボタンの名前（画面の部品の名前だけ）
         while time.time() - t0 < 180:
             s.drv.scroll_bottom()
             t = s.drv.tail(tid)
             if t.get("text_len", 0) > 400 and s.page.locator(STOP_BTN).count() > 0:
                 res["len_at_stop"] = t["text_len"]
                 res["sec_at_stop"] = round(time.time() - t0, 1)
-                s.page.locator(STOP_BTN).first.click(timeout=5000, force=True)
+                res["labels_before"] = labels()
+                # 生成の停止らしい名前のボタンを優先する（読み上げの停止などと取り違えない）
+                gen = s.page.locator("button[aria-label*='応答の停止'], button[aria-label*='生成を停止'], button[aria-label*='Stop generating'], "
+                                     "button[aria-label*='Stop responding']")
+                (gen.first if gen.count() > 0 else s.page.locator(STOP_BTN).first).click(timeout=5000, force=True)
+                res["clicked"] = "生成の停止" if gen.count() > 0 else "最初の停止"
                 res["stop_found"] = True
                 break
             if t.get("text_len", 0) > 400 and not t.get("stop") and time.time() - t0 > 30:
                 break  # 止める前に終わった、または停止ボタンが見つからない
             s.page.wait_for_timeout(300)
-        s.page.wait_for_timeout(5000)
-        for _ in range(6):
-            s.drv.scroll_bottom()
-            s.page.wait_for_timeout(500)
+        # 止めた後、30 秒まで 5 秒ごとに記録する（コピーのボタンが遅れて出るか、回答が伸び続けるか）
+        timeline = []
+        for k in range(7):
+            for _ in range(4):
+                s.drv.scroll_bottom()
+                s.page.wait_for_timeout(250)
+            ar = s.page.evaluate(R.Driver.AFTER_JS, [R.COPY_BTN, tid])
+            tl = s.drv.tail(tid)
+            timeline.append({"s": 5 * k, "len": tl.get("text_len"), "copy": ar["n"] > 0, "stop": s.page.locator(STOP_BTN).count()})
+            if k < 6:
+                s.page.wait_for_timeout(4000)
+        res["timeline"] = timeline
+        res["labels_after"] = labels()
         after = s.page.evaluate(R.Driver.AFTER_JS, [R.COPY_BTN, tid])
         tail = s.drv.tail(tid, full=True)
         res.update({"stop_buttons_after": s.page.locator(STOP_BTN).count(), "copy_button": after["n"] > 0,
                     "dom_len": tail.get("text_len"), "dom_pres": tail.get("n_pre"),
+                    "dom_code_like": bool(re.search(r"<(pre|code)", tail.get("html") or "")),
                     "stopped_notice": bool(re.search(r"停止|中止|Stopped|stopped|キャンセル", tail.get("text") or ""))})
         if after["n"] > 0:
             t, h = s.drv.copy_last(tid=tid)
@@ -246,10 +262,14 @@ def c_stop(a, rep):
             save(f"stop-{tid}-copy.txt", t)
             save(f"stop-{tid}-copy.html", h or "")
         save(f"stop-{tid}-dom.html", tail.get("html") or "")
-        ok = res["stop_found"] and res["stop_buttons_after"] == 0
+        ok = res["stop_found"] and res["copy_button"]
         rep.add("(c) 停止の後", "記録", "OK" if ok else "WARN", res)
     finally:
         s.close()
+
+
+STOP_LABELS_JS = r"""() => Array.from(document.querySelectorAll('button')).map(b => b.getAttribute('aria-label') || '')
+  .filter(t => /停止|Stop/i.test(t)).map(t => t.slice(0, 30))"""
 
 
 MASKS = ["@@LLMC-MASK-0001@@", "@@LLMC-MASK-0002@@", "@@LLMC-MASK-0003@@", "@@LLMC-MASK-0004@@"]
