@@ -250,7 +250,7 @@ def c_stop(a, rep):
         tail = s.drv.tail(tid, full=True)
         res.update({"stop_buttons_after": s.page.locator(STOP_BTN).count(), "copy_button": after["n"] > 0,
                     "dom_len": tail.get("text_len"), "dom_pres": tail.get("n_pre"),
-                    "dom_code_like": bool(re.search(r"<(pre|code)", tail.get("html") or "")),
+                    "dom_code_like": bool(re.search(r"<(pre|code)b", tail.get("html") or "")),
                     "stopped_notice": bool(re.search(r"停止|中止|Stopped|stopped|キャンセル", tail.get("text") or ""))})
         if after["n"] > 0:
             t, h = s.drv.copy_last(tid=tid)
