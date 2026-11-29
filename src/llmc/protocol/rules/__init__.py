@@ -21,11 +21,13 @@ def rev() -> str:
     return hashlib.sha256(t.encode("utf-8")).hexdigest()[:6]
 
 
-def text(use: str, long: bool = True) -> str:
+def text(use: str, long: bool = True, extra: tuple = ()) -> str:
+    """use の節を並べる。extra は追加で入れる用途（loop_read: 読み取りを許したループ）。"""
     d = _load()
+    uses = {use, *extra}
     parts = ["# 回答の書式（llmc/1）" if long else "# 回答の書式（llmc/1、前回と同じ）"]
     for s in d["sections"]:
-        if use in s["uses"]:
+        if uses & set(s["uses"]):
             parts.append((s["long"] if long else s["short"]).rstrip())
     if long:
         parts.append(d["example"].rstrip())

@@ -65,6 +65,26 @@ def build_parser() -> argparse.ArgumentParser:
     u.add_argument("--yes", action="store_true", help="確かめずに戻す（非対話のとき）")
     _common(u)
 
+    lp = sub.add_parser("loop", help="ファイルの出力と実行の結果のループ（UC3）")
+    lsub = lp.add_subparsers(dest="loop_command", required=True)
+    lr = lsub.add_parser("run", help="ループ定義を実行する")
+    lr.add_argument("definition", metavar="定義", help="ループ定義の YAML")
+    lr.add_argument("--dry-run", action="store_true", help="1 ラウンド目のプロンプトを示し、送らない（実行もしない）")
+    lr.add_argument("--approve-exec", action="store_true", help="承認の記録が無くても実行する（承認を記録する）")
+    lr.add_argument("--skip-baseline", action="store_true", help="基準の実行（ラウンド 0）を省く")
+    lr.add_argument("--max-rounds", type=int, metavar="N", help="定義の max_rounds より少なく回す")
+    lr.add_argument("--timeout", type=float, metavar="秒", help="1 回の回答の待ちの上限")
+    lr.add_argument("--ignore-rate-limit", action="store_true", help="利用の上限の記録を無視して送る")
+    lr.add_argument("--keep-raw", action="store_true", help="回答の本文を run ディレクトリに残す")
+    _common(lr)
+    lv = lsub.add_parser("validate", help="ループ定義を確かめる（送信も実行もしない）")
+    lv.add_argument("definition", metavar="定義")
+    _common(lv)
+    la = lsub.add_parser("approve", help="ループ定義の実行を承認する")
+    la.add_argument("definition", metavar="定義")
+    la.add_argument("--yes", action="store_true", help="確かめずに承認する（非対話のとき）")
+    _common(la)
+
     lg = sub.add_parser("login", help="Edge の画面でログインし直す")
     _common(lg)
 
@@ -133,6 +153,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "undo":
             from .convert import run_undo
             result = run_undo(args, cfg, log)
+        elif args.command == "loop":
+            from . import loop as L
+            if args.loop_command == "run":
+                result = L.run_loop(args, cfg, log, run_id, out)
+            elif args.loop_command == "validate":
+                result = L.run_validate(args, cfg)
+            else:
+                result = L.run_approve(args, cfg)
         elif args.command == "login":
             from .login import run_login
             result = run_login(args, cfg, log)
