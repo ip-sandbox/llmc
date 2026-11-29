@@ -117,9 +117,8 @@ class _Retry(Exception):
 def run_convert(args, cfg, log, run_id: str, out: console.Out) -> dict:
     from ..browser.markdown import segments
     from ..config import load_profile
-    from ..runtime.keys import CtrlCAsKey
     from ..runtime.record import Sends
-    from ..runtime.session import Runtime
+    from ..runtime.session import scope
 
     if getattr(args, "method", "text") not in ("text", "auto"):
         raise E.UsageError("M2 では方式 A（--method text）だけを使えます。script・download は M5 で作ります")
@@ -154,7 +153,7 @@ def run_convert(args, cfg, log, run_id: str, out: console.Out) -> dict:
     # 入力に元からある「LLMC-MASK-12」のような文字列は、形の崩れた伏せ字とみなさない
     loose_ok = {m.group(0) for it in items for m in M.LOOSE_TOKEN_RE.finditer(it.text)}
 
-    with CtrlCAsKey() as keys, Runtime(cfg, "convert", log, wait_busy=args.wait_busy or 0) as rt:
+    with scope(cfg, "convert", log, args.wait_busy or 0) as (keys, rt):
         if not args.dry_run:
             writer.recover(cfg.paths.journal, console.err)
         problem = None
@@ -288,8 +287,8 @@ def _save(args, cfg, run_id, run_dir, ws: Path, name: str, target: Path, text: s
 
 
 def run_undo(args, cfg, log) -> dict:
-    from ..runtime.session import Runtime
-    with Runtime(cfg, "undo", log, wait_busy=args.wait_busy or 0):
+    from ..runtime.session import scope
+    with scope(cfg, "undo", log, args.wait_busy or 0):
         writer.recover(cfg.paths.journal, console.err)
         j = writer.last_done(cfg.paths.journal)
         if j is None:

@@ -1,6 +1,13 @@
 # 書式 llmc/1 の規則の原本（spec-agent 2 章）。節ごとに長い版（long）と短い版（short）を持つ。
 # uses: どの用途で使うか（chat・loop・convert）。PoC で形式違反 0 だった文面（poc/manual/rules.py）をもとにした。
 sections:
+  - name: chat_role
+    uses: [chat]
+    long: |
+      このチャットは llmc というツールから使っています。説明や質問への答えは、ふつうに書いてください。
+      送られたファイル（LLMC-CTX）を書き換えるか、新しいファイルを作る提案をするときだけ、次の書式で書いてください。llmc が利用者に差分を見せ、確かめてから保存します。あなた自身はファイルを保存できず、コマンドも実行できません。
+    short: |
+      ファイルを書き換える提案のときだけ、次の書式で書く（説明だけならふつうに書く）。
   - name: role
     uses: [loop, convert]
     long: |
@@ -8,7 +15,7 @@ sections:
     short: |
       回答は llmc が読み取ってファイルに保存します。
   - name: plan
-    uses: [loop, convert]
+    uses: [loop, convert, chat]
     long: |
       1. 回答の最初に、変更する項目の一覧（計画）を、バッククォート4個のコードブロックの中に1行ずつ書く。
          - 書き換え・新規作成: LLMC-PLAN id=<ID> write="<相対パス>"
@@ -16,7 +23,7 @@ sections:
     short: |
       計画（LLMC-PLAN）→ ファイル全体（LLMC-FILE〜LLMC-END）→ 説明3行以内 → LLMC-DONE の順に書く。
   - name: file_block
-    uses: [loop, convert]
+    uses: [loop, convert, chat]
     long: |
       2. 書き換えるファイルは、**ファイル全体を省略せずに**出力する。「...」「以下同じ」「変更なし」などで省略してはいけない。
          - 1ファイルにつき1つのコードブロックを使う。フェンスはバッククォート4個以上。ファイルの中にバッククォートが4個以上続く箇所があれば、それより多くする。
@@ -39,8 +46,16 @@ sections:
          - 読み取りの回答では、ファイルを書かずに LLMC-DONE で終える。llmc が中身を返したら、改めて提案全体を書く。
     short: |
       足りない情報は LLMC-READ id=<ID> path="<相対パス>" で求めてよい（書き込みと同じ回答に混ぜない）。
+  - name: chat_read
+    uses: [chat]
+    long: |
+      読み取り要求: 文脈に無いファイルの中身が必要なら、書き込みの前に、コードブロックの中に LLMC-READ id=<ID> path="<相対パス>" と書く（ファイルの全体が返る）。
+         - 計画には LLMC-PLAN id=<ID> read="<相対パス>" と書く。
+         - 読み取りの回答では、ファイルを書かずに LLMC-DONE で終える。利用者が確かめて中身を返したら、改めて提案全体を書く。
+    short: |
+      足りない情報は LLMC-READ id=<ID> path="<相対パス>" で求めてよい（書き込みと同じ回答に混ぜない）。
   - name: chars
-    uses: [loop, convert]
+    uses: [loop, convert, chat]
     long: |
       4. 文字の扱い:
          - 「⟦U+」で始まり「⟧」で終わる記号は、1文字も変えずに書き返す。
@@ -58,7 +73,7 @@ sections:
     short: |
       ツールは使わずテキストで出力し、許可されたパス以外には書かない。
   - name: done
-    uses: [loop, convert]
+    uses: [loop, convert, chat]
     long: |
       8. 回答の最後に、コードブロックの中に LLMC-DONE v=1 id=<ID> rev=<規則の版> と書く。
       9. <ID> は依頼文の「このターンの ID」の値、<規則の版> は依頼文の「規則の版」の値に置き換える。

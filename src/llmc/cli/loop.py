@@ -83,9 +83,8 @@ def run_approve(args, cfg) -> dict:
 
 
 def run_loop(args, cfg, log, run_id: str, out: console.Out) -> dict:
-    from ..runtime.keys import CtrlCAsKey
     from ..runtime.record import Sends
-    from ..runtime.session import Runtime
+    from ..runtime.session import scope
 
     defn, site, prof, notes = _load(args, cfg)
     if args.max_rounds:
@@ -106,7 +105,7 @@ def run_loop(args, cfg, log, run_id: str, out: console.Out) -> dict:
     if not args.ignore_rate_limit:
         sends.check_rate_limited(site)
     run_dir = cfg.paths.run_dir("loop", run_id)
-    with CtrlCAsKey() as keys, Runtime(cfg, "loop", log, wait_busy=args.wait_busy or 0) as rt:
+    with scope(cfg, "loop", log, args.wait_busy or 0) as (keys, rt):
         loop = Loop(defn, cfg, prof, lambda: BrowserChat(rt, site, keys, sends, run_id, out, args.timeout),
                     run_id=run_id, run_dir=run_dir, log=log, keys=keys, sends=sends, site=site,
                     skip_baseline=args.skip_baseline, keep_raw=args.keep_raw)

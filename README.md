@@ -2,7 +2,7 @@
 
 Microsoft 365 Copilot Chat を、Windows のターミナルから使うためのクライアントです。画面ありの Edge（最小化）を Playwright で操作します（API は使いません）。設計は [docs/](docs/) にあります。
 
-いまは **M3**（`llmc ask` の単発の往復、`llmc convert`・`llmc ask -o` によるテキストのファイルの作成、`llmc undo`、`llmc loop`）までです（[docs/milestones.md](docs/milestones.md)）。
+いまは **M4**（`llmc ask` の単発の往復、`llmc convert`・`llmc ask -o` によるテキストのファイルの作成、`llmc undo`、`llmc loop`、引数なしの `llmc` での対話のセッション）までです（[docs/milestones.md](docs/milestones.md)）。
 
 ## 準備（初回のみ、管理者権限は要りません）
 
@@ -45,6 +45,20 @@ py -3.11 -m venv .venv
 - 出力が既にあれば、送る前に止めます（`--force` で上書き）。書き込みはジャーナルとスナップショットを付けて行い、`llmc undo` で戻せます
 - 出力は形を検証してから書きます（JSON として読めるか、CSV の列の数がそろっているか、など）。だめなら理由を添えて 2 回まで作り直しを頼みます
 - 出力の文字コードと改行は `--encoding utf-8|utf-8-sig|cp932`・`--newline lf|crlf` で指定できます（既定は UTF-8・LF。`.ps1` は BOM 付き UTF-8・CRLF、`.bat` は cp932・CRLF）。Excel で開く CSV は `--encoding utf-8-sig` を勧めます
+
+### 対話のセッション（M4）
+
+引数なしで `llmc` を起動すると、ブラウザを開いたまま続けて対話できます（[docs/spec-tui.md](docs/spec-tui.md)）。ブラウザは最初の送信で開きます。
+
+```powershell
+cd C:\workpp                  # 作業フォルダ（@ で付けられるファイルと、書き出せる範囲）
+C:\work\llmc\.venv\Scripts\llmc.exe
+```
+
+- Enter で送り、Ctrl+Enter（Ctrl+J）で改行します。生成中は Esc か Ctrl+C で止めます。空の入力欄で Ctrl+C を 2 回か Ctrl+D で終わります
+- `@src/calc.py` のように書くと、そのファイルを付けて送ります（Tab で補完）。ファイルを付けた会話では、AI がファイルの書き換えを提案できます。差分を示して確かめてから書き、`/undo` で戻せます
+- `/run <コマンド> -- <要求>` でコマンドの出力を、`/paste` でクリップボードを入力にします。`/chats`・`/resume` で前の会話を続けます。`/help` でコマンドの一覧を出します
+- 送る前に伏せ字をかけます。画面の回答では、要求の文と付けたファイルの伏せ字を元の値に戻して出します（送り返すことはありません）
 
 ### ループ（M3）
 

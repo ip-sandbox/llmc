@@ -1,6 +1,8 @@
 """1 回の実行の形（spec-runtime 2・3 章）: ロック → 自分用のジョブ → （送信が要るときだけ）Edge。"""
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from ..browser.driver import Driver
 from ..browser.edge import launch, set_window
 from ..config import Config, load_profile
@@ -29,6 +31,8 @@ class Runtime:
     def browser(self, site: str, minimize: bool = True) -> Driver:
         """ブラウザは送信が要るときにはじめて開く（spec-runtime 2.1）。"""
         if self.driver is not None:
+            if self.site != site:   # 対話のセッションで共有するとき、別のサイトに送らない
+                raise UsageError(f"ブラウザは {self.site} を開いています。{site} は、このセッションの中では使えません")
             return self.driver
         prof = load_profile(site, self.paths)
         if prof.get("automation") != "auto":
@@ -73,3 +77,22 @@ class Runtime:
         self.close()
         self.lock.release()
         return False
+
+
+_shared: tuple | None = None   # 対話のセッションが持つ (keys, Runtime)。セッションの中のコマンドはこれを使う（spec-tui 4 章）
+
+
+def share(keys, rt) -> None:
+    global _shared
+    _shared = (keys, rt) if rt is not None else None
+
+
+@contextmanager
+def scope(cfg: Config, command: str, log, wait_busy: float = 0):
+    """(keys, Runtime) を返す。対話のセッションの中なら、セッションのもの（ロックとブラウザ）をそのまま使う。"""
+    if _shared is not None:
+        yield _shared
+        return
+    from .keys import CtrlCAsKey
+    with CtrlCAsKey() as keys, Runtime(cfg, command, log, wait_busy=wait_busy) as rt:
+        yield keys, rt

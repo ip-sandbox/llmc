@@ -23,6 +23,7 @@ class CtrlCAsKey:
         self.h = None
         self.old = None
         self.active = False
+        self.stop_chars = {"\x03"}   # 対話のセッションでは Esc も足す（spec-tui 3.3）
 
     def __enter__(self):
         h = _k32.CreateFileW("CONIN$", GENERIC_RW, 3, None, OPEN_EXISTING, 0, None)
@@ -48,6 +49,6 @@ class CtrlCAsKey:
             return False
         hit = False
         while msvcrt.kbhit():
-            if msvcrt.getwch() == "\x03":
+            if msvcrt.getwch() in self.stop_chars:
                 hit = True
         return hit
