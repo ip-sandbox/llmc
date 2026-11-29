@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llmc"
+version = "0.1.0"
+description = "Microsoft 365 Copilot Chat をターミナルから使うクライアント（Windows）"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "playwright>=1.65,<1.66",
+  "PyYAML>=6",
+  "regex>=2024.4.16",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+llmc = "llmc.cli.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+llmc = ["sites/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
