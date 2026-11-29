@@ -91,7 +91,7 @@
 profile_version: 1
 site: copilot-m365
 display_name: Microsoft 365 Copilot Chat
-url: https://m365.cloud.microsoft/chat        # PoC で確認
+url: https://copilot.cloud.microsoft/        # 利用者の組織で PoC が動いた URL。組織によって違うので、上書きで変えられる（ホストはコードで決めた一覧の中だけ。spec-security 6 章）
 limits:                  # 上限の原本。プロンプト組み立て・書式・変換はここから読む（spec-file-protocol 11 章）
   max_input_chars: 60000   # 確認済み（PoC-6。64,000 文字まで送れた）
   max_output_chars: 14000  # 1 ファイルの中身と 1 提案の合計の上限。確認済み（PoC-6。組織版は 600 行・15,600 文字が出た。個人版のプロファイルは 7000）

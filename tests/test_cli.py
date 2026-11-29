@@ -162,5 +162,8 @@ def test_profile_override_cannot_change_url(tmp_path):
     p = Paths(tmp_path)
     p.sites.mkdir(parents=True)
     (p.sites / "copilot-m365.yaml").write_text("url: https://copilot.microsoft.com\n", encoding="utf-8")
-    with pytest.raises(E.UsageError):
+    with pytest.raises(E.UsageError):        # 個人版のホストには向けられない
         load_profile("copilot-m365", p)
+    (p.sites / "copilot-m365.yaml").write_text("url: https://m365.cloud.microsoft/chat\n", encoding="utf-8")
+    assert load_profile("copilot-m365", p)["url"] == "https://m365.cloud.microsoft/chat"   # 組織版のホストなら変えられる
+    assert load_profile("copilot-consumer", p)["url"].startswith("https://copilot.microsoft.com")

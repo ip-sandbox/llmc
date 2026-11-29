@@ -4,7 +4,7 @@
 profile_version: 1
 site: copilot-m365
 display_name: Microsoft 365 Copilot Chat
-url: https://m365.cloud.microsoft/chat
+url: https://copilot.cloud.microsoft/   # 利用者の組織で PoC が動いた URL。組織によって違うときは sites\copilot-m365.yaml で上書きする（allowed_hosts の中だけ）
 automation: auto            # auto（llmc が送る） / manual（人が送信する方式）
 limits:
   max_input_chars: 60000    # PoC-6: 64,000 文字まで送れた
