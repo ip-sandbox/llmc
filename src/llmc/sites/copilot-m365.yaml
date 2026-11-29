@@ -1,0 +1,32 @@
+# サイト別プロファイル（spec-browser-driver 3.2）。PoC で確かめた値。
+# 利用者は %LOCALAPPDATA%\llmc\sites\copilot-m365.yaml に、変えたい項目だけを書いて重ねられる。
+# 起動の引数はここからは足せない（spec-security 6 章）。
+profile_version: 1
+site: copilot-m365
+display_name: Microsoft 365 Copilot Chat
+url: https://m365.cloud.microsoft/chat
+automation: auto            # auto（llmc が送る） / manual（人が送信する方式）
+limits:
+  max_input_chars: 60000    # PoC-6: 64,000 文字まで送れた
+  max_output_chars: 14000   # PoC-6: 600 行・15,600 文字が出た
+selectors:
+  input: "span[role=textbox][contenteditable=true]"
+  send: "button.fai-SendButton, button[type=submit][aria-label='送信'], button[aria-label='Send']"
+  copy: "button[aria-label='応答のコピー'], button[aria-label='応答をコピー'], button[aria-label='Copy response']"
+  stop: "button[aria-label*='生成を停止'], button[aria-label*='応答の停止'], button[aria-label*='Stop generating'], button[aria-label*='Stop responding']"
+  question: "[data-testid=chatQuestion]"
+  new_chat: null            # 新しい会話は url を開き直して作る（PoC）
+input:
+  blank_lines: filler       # 空行を空白だけの行にして貼る（spec-file-protocol 9.6）
+completion:
+  stable_s: 20              # コピーのボタンが出ないとき、本文がこの秒数変わらなければ完了（LLMC-DONE があるとき）
+  stable_no_done_s: 60
+  first_token_s: 120
+  total_s: 900
+login:
+  url_patterns: ["^https://login\\.microsoftonline\\.com/", "^https://login\\.live\\.com/"]
+  resume_button: "Sign in|サインイン|Log in|ログイン"
+  wait_ready_s: 45
+  credential_selectors: ["input[type=password]", "input[type=email]"]
+rate_limit_patterns: ["上限に達しました", "利用制限", "too many requests", "rate limit"]
+error_patterns: ["要求を完了できませんでした"]

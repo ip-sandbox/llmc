@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- llmc のドライバのテスト用の、架空のチャットの画面。PoC で分かった形（入力欄、送信、利用者のメッセージの
+     data-testid、応答のコピーのボタン、停止のボタン、サインインのボタン）だけを真似る。中身はすべて架空。
+     ?mode= normal（既定）/ nocopy（コピーのボタンを出さない）/ slow（長く生成し、停止を待つ）/ signin（サインインのボタンを出す）
+            / ratelimit（上限の表示を出す） -->
+<html lang="ja"><head><meta charset="utf-8"><title>fake</title>
+<style>main{height:400px;overflow-y:auto} .msg{margin:4px} #box{display:inline-block;min-width:300px;min-height:20px;border:1px solid #888}</style></head>
+<body>
+<main id="log"></main>
+<div id="bar">
+  <span id="box" role="textbox" contenteditable="true"></span>
+  <button class="fai-SendButton" aria-label="送信" id="send">送信</button>
+</div>
+<div id="notice" role="status"></div>
+<script>
+const mode = new URLSearchParams(location.search).get('mode') || 'normal';
+const box = document.getElementById('box');
+const log = document.getElementById('log');
+if (mode === 'signin') {
+  box.remove();
+  const b = document.createElement('button'); b.textContent = 'サインイン';
+  b.onclick = () => { location.href = location.pathname + '?mode=normal'; };
+  document.body.appendChild(b);
+}
+box && box.addEventListener('paste', (e) => {
+  e.preventDefault();
+  const t = e.clipboardData.getData('text/plain');
+  box.innerHTML = '';
+  for (const line of t.split('\n')) { const p = document.createElement('p'); p.textContent = line; box.appendChild(p); }
+});
+document.getElementById('send').onclick = () => {
+  const text = Array.from(box.querySelectorAll('p')).map(p => p.textContent).join('\n');
+  box.innerHTML = '';
+  const row = document.createElement('div'); row.className = 'msg';
+  const q = document.createElement('div'); q.setAttribute('data-testid', 'chatQuestion'); q.textContent = text;
+  row.appendChild(q); log.appendChild(row);
+  const ans = document.createElement('div'); ans.className = 'msg answer'; log.appendChild(ans);
+  if (mode === 'ratelimit') { document.getElementById('notice').textContent = '1 日の上限に達しました。'; return; }
+  const words = ['架空の', '回答です。', '\n', '```', '\n', 'print(1)', '\n', '```', '\n', '以上。'];
+  const total = mode === 'slow' ? 400 : words.length;
+  let i = 0;
+  const stop = document.createElement('button'); stop.setAttribute('aria-label', '生成を停止する');
+  document.body.appendChild(stop);
+  let stopped = false;
+  stop.onclick = () => { stopped = true; };   // PoC-5: 止めても停止ボタンは残り、コピーのボタンは出ない
+  const tick = () => {
+    if (stopped) return;
+    if (i < total) { ans.textContent += mode === 'slow' ? (i + ' ') : words[i]; i++; setTimeout(tick, 30); return; }
+    stop.remove();
+    if (mode === 'nocopy') return;
+    const c = document.createElement('button'); c.setAttribute('aria-label', '応答のコピー');
+    c.onclick = async () => {
+      const html = '<p>架空の回答です。</p><pre><code>print(1)</code></pre><p>以上。</p>';
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/plain': new Blob([ans.textContent], {type: 'text/plain'}),
+        'text/html': new Blob([html], {type: 'text/html'})})]);
+    };
+    row.parentElement.appendChild(c);
+  };
+  setTimeout(tick, 50);
+};
+</script>
+</body></html>

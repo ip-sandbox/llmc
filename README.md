@@ -1,0 +1,47 @@
+# llmc
+
+Microsoft 365 Copilot Chat を、Windows のターミナルから使うためのクライアントです。画面ありの Edge（最小化）を Playwright で操作します（API は使いません）。設計は [docs/](docs/) にあります。
+
+いまは **M1**（`llmc ask` の単発の往復）までです（[docs/milestones.md](docs/milestones.md)）。
+
+## 準備（初回のみ、管理者権限は要りません）
+
+```powershell
+cd <このリポジトリ>
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e .
+```
+
+- `error: invalid command 'bdist_wheel'` で止まる場合は、次を実行してから入れ直してください: `.\.venv\Scripts\python.exe -m pip install setuptools wheel` → `.\.venv\Scripts\python.exe -m pip install --no-build-isolation -e .`
+- Edge は PC に入っているものを使います（Playwright のブラウザのダウンロードは要りません）
+- ブラウザのプロファイルは `%LOCALAPPDATA%\llmc\profiles\copilot-m365\` に新しく作ります（PoC のプロファイルとは別）。最初に `llmc login` でログインしてください
+
+## 使い方（M1）
+
+```powershell
+.\.venv\Scripts\llmc.exe login                                  # Edge の画面でログイン（終わると閉じる）
+.\.venv\Scripts\llmc.exe ask "PowerShell で今日の日付を出す方法"
+.\.venv\Scripts\llmc.exe ask -i .\script.py "このスクリプトを説明して"
+.\.venv\Scripts\llmc.exe ask --run "git diff --staged" "レビューして"
+.\.venv\Scripts\llmc.exe ask --dry-run -i .\config.yaml "説明して"   # 送る本文（伏せ字にした後）を示すだけ
+.\.venv\Scripts\llmc.exe ask --json "質問"                       # 結果を JSON で
+.\.venv\Scripts\llmc.exe doctor                                 # 環境と安全の設定を確かめる（送信しない）
+```
+
+- cmd.exe では `git diff | llmc ask "レビューして"` のようにパイプで渡せます。PowerShell 5.1 のパイプは日本語を `?` にしてしまうので、`-i` か `--run` を使ってください
+- 回答を待っている間の Ctrl+C で、画面の停止ボタンを押して取り消します（終了コード 130）
+- パスワードやキーらしい値は、送る前に伏せ字（`@@LLMC-MASK-0001@@`）にします。何が伏せられるかは `--dry-run` で確かめられます
+- 終了コードの一覧は [docs/spec-shell-integration.md](docs/spec-shell-integration.md) の 4 章
+
+## 安全について
+
+[docs/spec-security.md](docs/spec-security.md) の 10 章「残るリスク」を読んでください。特に、送った本文と回答はチャットの履歴に組織の保存期間で残ります。個人版の Copilot は、`%LOCALAPPDATA%\llmc\config.yaml` で許可しない限り使えません。
+
+## 開発
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pytest
+```
+
+ドライバのテストは、架空の内容で作ったモックのページ（`tests/fixtures/`）を Edge で開いて行います。実物の Copilot には送りません。PoC（`poc/`）は使い捨ての確認用です。
