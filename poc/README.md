@@ -270,11 +270,12 @@ $env:POC_URL = "https://m365.cloud.microsoft/chat"
 .\.venv\Scripts\python.exe poc5_org\features.py stop --url $env:POC_URL         # (c) 長い回答を停止ボタンで止め、その後のコピーの形
 .\.venv\Scripts\python.exe poc5_org\features.py mask --url $env:POC_URL         # (f) @@LLMC-MASK-0001@@ がそのまま書き返されるか
 .\.venv\Scripts\python.exe poc5_org\features.py attach --url $env:POC_URL       # (d) 架空の CSV（1,000 行）を添付し、先頭・中ほど・末尾の合言葉を読めるか
-.\.venv\Scripts\python.exe poc5_org\features.py file --url $env:POC_URL         # (d) .xlsx を作らせ、リンクの形と、押さずに取り出せるか。「その他のアクション」の「ダウンロードする」でも受け取る
+.\.venv\Scripts\python.exe poc5_org\features.py file --url $env:POC_URL         # (d) テキストのファイル（既定 .json。--file-ext csv|yaml|txt）を作らせ、リンクの形と、押さずに取り出せるか。「その他のアクション」の「ダウンロードする」でも受け取る
 ```
 
 - `attach` で添付したファイルは、利用者の OneDrive にコピーされることがある。架空のデータだけを使う。気になる場合は、後で OneDrive の「Microsoft Copilot Chat Files」などのフォルダから消す
 - `attach` の行数と拡張子: `--rows 3000`、`--ext txt`
+- `file` で Excel・Word は作らせない（画面の右側に Office の Web 版が開き、画面の作りが大きく変わるため。llmc が作らせるのはテキストの形式）
 - `file` は既定ではリンクを押さない（blob: のリンクで Edge が落ちた報告があるため）。取り出せなかったときだけ、`file --url $env:POC_URL --click` で押して受け取る（新しい会話になるので、送信がもう 1 回要る）
 - `limit-snap` は、画面に通知の文言を表示してからレポートに書く。社内の情報が入っていたら、貼る前に消す
 - (e) エージェントビルダーは手で確かめる: エージェントを作れるか、作成の画面に「コード インタープリター」（コードの実行）を有効にする項目があるか、作ったエージェントを llmc の URL から開けるか（URL の形だけを書く）

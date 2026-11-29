@@ -8,7 +8,7 @@
   mask        送信 1 回。(f) マスクの文字列 @@LLMC-MASK-0001@@ がそのまま書き返されるか
   attach      送信 1 回。(d) 架空の CSV（1,000 行、先頭・中ほど・末尾に合言葉）を添付し、AI が全文を読むか
               ※ 添付したファイルは利用者の OneDrive にコピーされることがある（架空のデータだけを使う）
-  file        送信 1 回。(d) .xlsx を作らせ、ダウンロードのリンクの形を記録し、押さずにページの中の fetch で取り出す。
+  file        送信 1 回。(d) テキストのファイル（既定 .json。--file-ext で csv・yaml・txt）を作らせ、ダウンロードのリンクの形を記録し、押さずにページの中の fetch で取り出す。
               続けて、回答の後ろの「その他のアクション」（…）の「ダウンロードする」を押して受け取り、中身を確かめる
               --click を付けたときだけ、リンクを押してダウンロードを受け取る（blob: で Edge が落ちた報告があるため既定では押さない）
 
@@ -424,10 +424,11 @@ MENU_LABELS_JS = r"""() => { const vis = e => { const r = e.getBoundingClientRec
   return {n: items.length, labels: items.map(e => (e.getAttribute('aria-label') || e.innerText || '').trim().replace(/\s+/g, ' '))
     .filter(t => t.length <= 30 && /ダウンロード|Download|Excel|開く|Open|コピー|Copy|共有|Share|保存|Save|CSV|xlsx/i.test(t)).slice(0, 8)}; }"""
 
-# 「Excelで開く」の付いた部分（表のカード）にマウスを重ねた扱いにして、重ねたときだけ出るボタンを出させる
+# 「Excelで開く」の付いた部分や、ファイル名（sample.*）の出ている部分にマウスを重ねた扱いにして、重ねたときだけ出るボタンを出させる
 HOVER_JS = r"""() => { let n = 0;
-  for (const b of document.querySelectorAll('button')) {
-    if (!/Excel/i.test(b.getAttribute('aria-label') || b.innerText || '')) continue;
+  for (const b of document.querySelectorAll('button, a, [role=button], span, div')) {
+    if (b.children.length > 3) continue;
+    if (!/Excel|sample\./i.test(b.getAttribute('aria-label') || b.innerText || '')) continue;
     for (let e = b, k = 0; e && k < 6; e = e.parentElement, k++) {
       for (const t of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove'])
         e.dispatchEvent(new MouseEvent(t, {bubbles: t.endsWith('over') || t === 'mousemove', cancelable: true}));
@@ -441,7 +442,7 @@ CANDIDATES_JS = r"""([rx]) => { const qs = Array.from(document.querySelectorAll(
   const q = qs[qs.length - 1]; const re = new RegExp(rx, 'i');
   const lab = b => (b.getAttribute('aria-label') || b.getAttribute('title') || (b.innerText || '').trim()).slice(0, 30);
   document.querySelectorAll('[data-llmc-more]').forEach(e => e.removeAttribute('data-llmc-more'));
-  const excel = Array.from(document.querySelectorAll('button')).filter(b => /Excel/i.test(lab(b)));
+  const excel = Array.from(document.querySelectorAll('button, a, [role=button], span, div')).filter(b => b.children.length <= 3 && /Excel|sample\./i.test(lab(b) || b.innerText || ''));
   const near = b => excel.some(x => { for (let e = x, k = 0; e && k < 6; e = e.parentElement, k++) if (e.contains(b)) return true; return false; });
   const bs = Array.from(document.querySelectorAll('button, [role=button]'))
     .filter(b => !q || (q.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING))
@@ -465,12 +466,12 @@ def find_download_item(page):
     return None, None
 
 
-def download_from_menu(page, tid: str) -> dict:
+def download_from_menu(page, tid: str, check=None) -> dict:
     """回答の後ろの「その他のアクション」（…）を順に押し、メニューの「ダウンロードする」でファイルを受け取る（組織版。利用者の確認）。
     blob: のリンクを直接押すのではなく、画面のメニューの操作として押す。"""
     out = {"hovered": page.evaluate(HOVER_JS)}
     page.wait_for_timeout(800)
-    for loc in [page.get_by_role("button", name=re.compile("Excel", re.I)).nth(i) for i in range(2)]:
+    for loc in [page.get_by_text(re.compile(r"sample\.", re.I)).nth(i) for i in range(2)]:
         try:
             loc.hover(timeout=3000, force=True)  # 本物のマウスの移動も試す
         except Exception:  # noqa: BLE001
@@ -503,10 +504,9 @@ def download_from_menu(page, tid: str) -> dict:
             bts = dp.read_bytes()
             name = dv.suggested_filename or ""
             out.update({"downloaded": True, "ext": Path(name).suffix.lower()[:8], "size": len(bts),
-                        "zip_signature": bts[:2] == b"PK", "url_kind": "blob" if dv.url.startswith("blob:") else
-                        "data" if dv.url.startswith("data:") else "https"})
-            if out["zip_signature"]:
-                out["xlsx_check"] = check_xlsx(dp)
+                        "url_kind": "blob" if dv.url.startswith("blob:") else "data" if dv.url.startswith("data:") else "https"})
+            if check:
+                out["content"] = check(bts)
             out["tries"] = tries
             return out
         except Exception as e:  # noqa: BLE001
@@ -520,17 +520,45 @@ def download_from_menu(page, tid: str) -> dict:
     return out
 
 
-def check_xlsx(path: Path) -> dict:
-    """ダウンロードした .xlsx を ZIP として開き、架空のデータ（りんご・みかん・ぶどう）が入っているかを見る。"""
-    import zipfile
-    try:
-        with zipfile.ZipFile(path) as z:
-            names = z.namelist()
-            text = "".join(z.read(n).decode("utf-8", "replace") for n in names if n.startswith("xl/") and n.endswith(".xml"))
-        return {"sheets": sum(1 for n in names if n.startswith("xl/worksheets/")),
-                "data_found": {w: (w in text) for w in ("りんご", "みかん", "ぶどう", "品目", "数量")}}
-    except Exception as e:  # noqa: BLE001
-        return {"error": f"{type(e).__name__}: {str(e)[:60]}"}
+# 作らせるファイル（llmc が Copilot に作らせるのはテキストの形式。Excel・Word は画面の右側に Office の Web 版が開き、DOM が大きく変わるので使わない）
+def file_spec(ext: str, tid: str) -> tuple[str, list[str]]:
+    """依頼の文と、ファイルに入っているべき文字列の一覧を返す。"""
+    rows = [("りんご", 3), ("みかん", 5), ("ぶどう", 2)]
+    if ext == "csv":
+        ask = f"見出しの行は「品目,数量,合言葉」、データは {', '.join(f'{n} {q}' for n, q in rows)} の 3 行で、合言葉の列はすべて {tid}-OK"
+        must = ["品目,数量,合言葉"] + [f"{n},{q},{tid}-OK" for n, q in rows]
+    elif ext == "json":
+        ask = (f"キー id の値は \"{tid}\"、キー items の値は、品目 name と数量 qty を持つオブジェクトの配列で、"
+               f"{', '.join(f'{n} {q}' for n, q in rows)} の 3 つ")
+        must = [tid] + [n for n, _ in rows]
+    elif ext == "yaml":
+        ask = f"キー id の値は {tid}、キー items の下に、name と qty を持つ項目を {', '.join(f'{n} {q}' for n, q in rows)} の 3 つ"
+        must = [f"id: {tid}", "items:"] + [n for n, _ in rows]
+    else:  # txt
+        ask = f"1 行目は「合言葉 {tid}-OK」、2 行目から 4 行目は {', '.join(f'「{n} {q}」' for n, q in rows)}"
+        must = [f"合言葉 {tid}-OK"] + [f"{n} {q}" for n, q in rows]
+    text = (f"架空のデータで、テキストのファイル sample.{ext} を作って、ダウンロードできる形で渡してください。"
+            f"中身は、{ask}にしてください。回答の本文にファイルの中身を書く必要はありません。")
+    return text, must
+
+
+def content_check(ext: str, must: list[str]):
+    def check(b: bytes) -> dict:
+        t = b.decode("utf-8-sig", "replace")
+        r = {"chars": len(t), "lines": t.count("\n") + (0 if t.endswith("\n") else 1), "bom": b[:3] == b"\xef\xbb\xbf",
+             "crlf": "\r\n" in t, "found": {m[:12]: (m in t) for m in must}}
+        if ext == "json":
+            import json
+            try:
+                d = json.loads(t)
+                r["json_ok"] = True
+                r["json_items"] = len(d.get("items", [])) if isinstance(d, dict) else None
+            except Exception as e:  # noqa: BLE001
+                r["json_ok"] = False
+                r["json_error"] = type(e).__name__
+        r["ok"] = all(r["found"].values()) and r.get("json_ok", True)
+        return r
+    return check
 
 
 def c_file(a, rep):
@@ -540,10 +568,11 @@ def c_file(a, rep):
     s = open_sender(a)
     try:
         tid = R.new_tid()
+        ext = a.file_ext
+        text, must = file_spec(ext, tid)
+        check = content_check(ext, must)
         s.drv.new_chat()
-        s.drv.put(tid_line(tid) + "架空のデータで、Excel のファイル（.xlsx）を作って、ダウンロードできる形で渡してください。"
-                  "シートは 1 枚、見出しは「品目」「数量」、データは「りんご 3」「みかん 5」「ぶどう 2」の 3 行です。"
-                  "ファイル名は sample.xlsx にしてください。", "paste_text")
+        s.drv.put(tid_line(tid) + text, "paste_text")
         got = finish(s, rep, tid)
         if not got:
             return
@@ -552,29 +581,29 @@ def c_file(a, rep):
             s.page.wait_for_timeout(500)
         ln = s.page.evaluate(LINKS_JS)
         res = {"秒": got["seconds"], "リンク": ln["links"][:8], "ダウンロードのボタン": ln["dl_buttons"][:5],
-               "コード実行の跡": bool(re.search(r"openpyxl|pandas|import |コードを実行|Code Interpreter|python", got["text"], re.I))}
-        cand = [x for x in ln["links"] if x["kind"] in ("blob", "data", "same_origin", "sharepoint") or x["download_attr"] or x["ext"] == "xlsx"]
+               "本文に中身": check(got["text"].encode("utf-8"))["found"],
+               "コード実行の跡": bool(re.search(r"import |open\(|with open|コードを実行|Code Interpreter|python", got["text"], re.I))}
+        cand = [x for x in ln["links"] if x["kind"] in ("blob", "data", "same_origin", "sharepoint") or x["download_attr"] or x["ext"] == ext]
         if cand:
             f = s.page.evaluate(FETCH_JS, cand[0]["i"])
             if "b64" in f:
                 b = base64.b64decode(f.pop("b64"))
-                f["zip_signature"] = b[:2] == b"PK"
-                save(f"file-{tid}-fetched.bin", b)
+                f["content"] = check(b)
+                save(f"file-{tid}-fetched.{ext}", b)
             res["fetch"] = f
         if a.click and cand:
             try:
                 with s.page.expect_download(timeout=60000) as d:
-                    s.page.locator(f'a[data-llmc-link="{cand[0]["i"]}"]').click(timeout=10000)
-                dp = OUT / f"file-{tid}-clicked.bin"
+                    s.page.locator(f'a[data-llmc-link="{cand[0]["i"]}"]').click(timeout=10000, force=True)
+                dp = OUT / f"file-{tid}-clicked.{ext}"
                 d.value.save_as(str(dp))
-                res["click"] = {"saved": True, "size": dp.stat().st_size, "zip_signature": dp.read_bytes()[:2] == b"PK"}
+                res["click"] = {"saved": True, "content": check(dp.read_bytes())}
             except Exception as e:  # noqa: BLE001
                 res["click"] = {"saved": False, "error": str(e)[:120]}
-        res["menu"] = download_from_menu(s.page, tid)
+        res["menu"] = download_from_menu(s.page, tid, check)
         res["edge_alive"] = not s.page.is_closed()
-        ok = bool(res.get("fetch", {}).get("zip_signature") or res.get("click", {}).get("zip_signature")
-                  or res["menu"].get("zip_signature"))
-        rep.add("(d) ファイルの作成", ".xlsx", "OK" if ok else "WARN", res)
+        ok = any(res.get(k, {}).get("content", {}).get("ok") for k in ("fetch", "click", "menu"))
+        rep.add("(d) ファイルの作成", f".{ext}", "OK" if ok else "WARN", res)
         save(f"file-{tid}-answer.txt", got["text"])
     finally:
         s.close()
@@ -592,6 +621,7 @@ def main() -> int:
     ap.add_argument("--rows", type=int, default=1000, help="attach: CSV の行数")
     ap.add_argument("--ext", default="csv", choices=["csv", "txt"], help="attach: 拡張子")
     ap.add_argument("--click", action="store_true", help="file: リンクを押してダウンロードも試す")
+    ap.add_argument("--file-ext", default="json", choices=["json", "csv", "yaml", "txt"], help="file: 作らせるファイルの形式")
     ap.add_argument("--open-menu", action="store_true", help="probe: 添付のボタンを押してメニューを開き、項目を記録する（送信しない）")
     a = ap.parse_args()
     rep = Report(f"poc5-{a.case}", f"PoC-5: 組織版の機能（{a.case}）")
