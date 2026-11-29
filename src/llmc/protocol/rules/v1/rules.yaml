@@ -31,6 +31,14 @@ sections:
       3. 削除は、コードブロックの中に LLMC-DELETE id=<ID> path="<相対パス>" の1行だけを書く。LLMC-FILE と LLMC-END で囲まない。
     short: |
       削除は LLMC-DELETE の1行だけ（LLMC-FILE で囲まない）。
+  - name: read
+    uses: [loop_read]
+    long: |
+      読み取り要求: 文脈に無いファイルの中身が必要なら、書き込みの前に、コードブロックの中に LLMC-READ id=<ID> path="<相対パス>" と書く。
+         - head=N・tail=N・lines=A-B・grep="語" のどれか1つを付けてよい。計画には LLMC-PLAN id=<ID> read="<相対パス>" と書く。
+         - 読み取りの回答では、ファイルを書かずに LLMC-DONE で終える。llmc が中身を返したら、改めて提案全体を書く。
+    short: |
+      足りない情報は LLMC-READ id=<ID> path="<相対パス>" で求めてよい（書き込みと同じ回答に混ぜない）。
   - name: chars
     uses: [loop, convert]
     long: |

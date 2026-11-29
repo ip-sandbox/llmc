@@ -8,7 +8,7 @@
 |---|---|---|---|
 | **M1** | **組織版で `llmc ask` の単発の往復**（ファイルは書かない） | spec-runtime、spec-auth、spec-browser-driver、spec-security（マスキング）、spec-shell-integration | 組織の PC で `llmc ask "..."`、`git diff \| llmc ask`（cmd.exe）、`llmc ask -i x.py`、`--json` が動き、回答が stdout に出る。`llmc login`・`llmc doctor` が動く |
 | M2 | 書式の解析と書き込み（`ask -o`、変換の方式 A）、ジャーナル、`llmc undo` | spec-file-protocol、spec-agent、spec-convert | 架空のファイルで、書き込み・拒否・`undo` が通る。**M1 は済（2026-11-29、組織の PC で確認）**。M2 の続きの依頼（spec-file-protocol 6.7）は、作り直しの依頼で代える（変換は出力が 1 つなので） |
-| M3 | ループ（UC3） | spec-loop | PoC-7 と同じ 10 ラウンドが、本体で通る |
+| M3 | ループ（UC3） | spec-loop | PoC-7 と同じ 10 ラウンドが、本体で通る（`examples/loop-tune-config`）。範囲は 1.3。**済（2026-11-29、組織の PC で確認。最良はラウンド 8 の throughput 1650）** |
 | M4 | 対話のセッションと TUI（UC1） | spec-tui（未作成） | 引数なしの `llmc` で、ブラウザを開いたまま続けて使える |
 | M5 | 変換の方式 C とレシピ、方式 B と添付 | spec-convert | 3 種類の依頼（spec-convert 13 章）が通る |
 | M6 | 人が送信する方式（個人版） | spec-browser-driver 13 章 | 個人版で `ask` とループが通る |
@@ -30,6 +30,31 @@
 - ファイルの書き込み（`-o`）、書式 llmc/1 の規則と解析（M2）
 - 対話のセッション（M4）。M1 の `llmc` を引数なしで起動したら「M4 で作る」と示して `EXIT_USAGE`
 - 添付、ダウンロード、人が送信する方式
+
+### 1.3 M3 の範囲（ループ）
+
+M2 は済（2026-11-29、PR #3）。M3 では spec-loop のうち、次を作る。
+
+- `llmc loop run|validate|approve`。`run` の `--dry-run`・`--approve-exec`・`--skip-baseline`・`--max-rounds`・`--keep-raw`
+- ループ定義の読み込みと検証（3 章）。知らない項目・版は読まない。`masking` は `default`・`<名前>`・`{add: [...]}`（`base` は書けない）。`chat.agent` は v1 では使わない（検証のエラー）
+- 実行の承認（3.3）: 承認の範囲のハッシュを `approvals\loop\` に記録する。非対話で記録が無ければ `EXIT_NEEDS_APPROVAL`
+- ラウンド 0（基準）、依頼・回答・書き込み・実行・評価の繰り返し（4 章）。各ラウンドの書き込みは M2 の書き込みの手順（ジャーナル）を使う。`llmc undo` で 1 ラウンド分を戻せる
+- プロンプト（5 章）: 伏せ字 → 代わりの記号の順、`state=unchanged` で省く、予算に収まるまで削る、試行の履歴の要約（失敗を後に省く）
+- 回答の扱い（6 章）: 続きの依頼、出し直し、書式の無い回答への 1 回の念押し、読み取り要求への返答、`E_STALE_BASE`・`E_STALE_CONTEXT` での全文の送り直し、出力の上限の判定
+- 実行器（7 章）: シェルを通さない `argv`（`argv[0]` は PATH だけから探し、ワークスペースの中は使わない）、`shell: powershell|cmd`、`env`・`env_remove`、`LLMC_` の値を渡さない、ジョブで時間を区切る。出力の改行は LF にそろえる
+- 評価（8 章）: 成功の条件、指標（`regex`・`json`・`file_regex`、`repeat` の中央値、`min_delta`）、最良の状態、失敗の署名、停止の条件。実行の前後の走査、変更禁止のファイルの写しと戻し、llmc のデータの変化での停止（spec-security 7.2・7.3）
+- 記録（9 章）: `state.json`・`summary.md`・`rounds\NNN\`。回答の原文は `--keep-raw` のときだけ
+- 終わりの戻し（10.1）、送信の予算・1 時間あたりの上限での待ち・時間の上限（11 章）、Ctrl+C での後始末
+- 例: `examples/loop-tune-config`（PoC-7 と同じ架空のベンチマーク）
+
+M3 の後に回すもの:
+
+- 再開 `llmc loop resume`（10.3）と後からの戻し `llmc loop restore`（10.2）。`state.json` と各ラウンドの `written\` は、いまから残す
+- 対話の実行で、AI の質問を利用者に示して答えさせること（6.3）。M3 は非対話と同じく「前提を置いて提案して」と 1 回返す
+- 同じエラーが 2 回続いたときの、規則の抜き出しと例（6.2）
+- 人が送信する方式でのループ（12 章、M6）、`llmc runs prune`
+- M2 の残り（`ReplaceFileW` の予備、ハードリンクの警告、CR だけの改行、`E_TOOL_ARTIFACT` の検出の強化）
+- M3 のレビューの残り（低）: 実行器のプロセスを `CREATE_SUSPENDED` で起動してからジョブに入れる（いまは起動の直後に入れるので、その間の孫のプロセスが漏れうる）と、出力を 8 MB まで読んだら捨てながら読むこと。指標が同じときの比べ方（そのラウンドで書き換えた行数か、最初の状態からの累計か）。新しい会話でのやり直しは 1 回の run で 1 回だけ（spec-loop 8.5 の読み方のまま）
 
 ## 2. 実装の決めごと
 

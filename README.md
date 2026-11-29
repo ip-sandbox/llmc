@@ -2,7 +2,7 @@
 
 Microsoft 365 Copilot Chat を、Windows のターミナルから使うためのクライアントです。画面ありの Edge（最小化）を Playwright で操作します（API は使いません）。設計は [docs/](docs/) にあります。
 
-いまは **M2**（`llmc ask` の単発の往復、`llmc convert`・`llmc ask -o` によるテキストのファイルの作成、`llmc undo`）までです（[docs/milestones.md](docs/milestones.md)）。
+いまは **M3**（`llmc ask` の単発の往復、`llmc convert`・`llmc ask -o` によるテキストのファイルの作成、`llmc undo`、`llmc loop`）までです（[docs/milestones.md](docs/milestones.md)）。
 
 ## 準備（初回のみ、管理者権限は要りません）
 
@@ -45,6 +45,23 @@ py -3.11 -m venv .venv
 - 出力が既にあれば、送る前に止めます（`--force` で上書き）。書き込みはジャーナルとスナップショットを付けて行い、`llmc undo` で戻せます
 - 出力は形を検証してから書きます（JSON として読めるか、CSV の列の数がそろっているか、など）。だめなら理由を添えて 2 回まで作り直しを頼みます
 - 出力の文字コードと改行は `--encoding utf-8|utf-8-sig|cp932`・`--newline lf|crlf` で指定できます（既定は UTF-8・LF。`.ps1` は BOM 付き UTF-8・CRLF、`.bat` は cp932・CRLF）。Excel で開く CSV は `--encoding utf-8-sig` を勧めます
+
+### ループ（M3）
+
+ループ定義（YAML）に従って、「AI に変更を頼む → 書き込む → 定義に書いたコマンドを実行する → 結果を返す」を繰り返します（[docs/spec-loop.md](docs/spec-loop.md)）。例は [examples/loop-tune-config](examples/loop-tune-config)（架空のベンチマーク）です。ループはファイルを書き換えるので、写してから使ってください。
+
+```powershell
+Copy-Item -Recurse .\examples\loop-tune-config $env:TEMP\llmc-loop-example
+.\.venv\Scripts\llmc.exe loop validate $env:TEMP\llmc-loop-example\loop.yaml   # 定義を確かめる（送信も実行もしない）
+.\.venv\Scripts\llmc.exe loop run --dry-run $env:TEMP\llmc-loop-example\loop.yaml   # 1 ラウンド目のプロンプトを示すだけ
+.\.venv\Scripts\llmc.exe loop run $env:TEMP\llmc-loop-example\loop.yaml
+```
+
+- 最初の実行では、実行するコマンドと書き込めるパスを示して承認を求めます。非対話（タスクスケジューラなど）では、先に `llmc loop approve <定義>` で承認しておくか、`--approve-exec` を付けます。定義の `run`・`write`・`read`・`context` などを変えると、承認し直しになります
+- 実行するのは定義に書いたコマンドだけです。AI が書いたコードを実行するループ（`write.allow` に `.py` など）は、作業用の複製（`git worktree` など）で動かしてください
+- 終わると、最良のラウンドの状態に戻します（`on_finish.restore`）。記録は `%LOCALAPPDATA%\llmc\runs\loop\<run ID>\`（`summary.md` にラウンドごとの結果）。`llmc undo` で直前の書き込みを 1 回分戻せます
+- Ctrl+C で止めると、後始末（最良の状態への戻し）をしてから終わります
+- 終了コード: 目標の達成か最大ラウンド数で 0、改善が止まった・同じ失敗が続いたなどで 33、書式の誤りが続いたら 30（[docs/spec-shell-integration.md](docs/spec-shell-integration.md)）
 
 ## 安全について
 

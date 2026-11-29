@@ -1,0 +1,55 @@
+# llmc のループの例（spec-loop 3.1、PoC-7 と同じ架空のベンチマーク）。
+# このフォルダを別の場所に写してから使う（ループは config/app.yaml を書き換える）:
+#   Copy-Item -Recurse .\examples\loop-tune-config $env:TEMP\llmc-loop-example
+#   llmc loop run $env:TEMP\llmc-loop-example\loop.yaml
+llmc_loop: 1
+name: tune-app-config
+
+task:
+  goal: |
+    架空のサービスの設定 config/app.yaml を調整し、ベンチマーク bench.py の throughput をできるだけ上げてください。
+  constraints:
+    - 値の範囲はコメントのとおり
+    - コメントを消さない
+    - 1 ラウンドで変える値は 1〜2 個にする
+    - docs/hints.md に手引きがある（送っていないので、必要なら読み取り要求で頼む）
+
+workspace: .
+
+context:
+  files: [config/app.yaml]
+
+write:
+  allow: [config/app.yaml]
+  protect: [bench.py, docs/**, loop.yaml]
+
+read:
+  allow: [docs/**]
+  max_per_round: 2
+
+run:
+  commands:
+    - argv: [python, bench.py, config/app.yaml]
+      timeout_s: 60
+
+evaluate:
+  success:
+    exit_code: 0
+    stdout_regex: "^RESULT: ok$"
+  metric:
+    name: throughput
+    extract: {regex: "throughput=([0-9.]+)"}
+    direction: maximize
+    min_delta: 0.01
+
+stop:
+  max_rounds: 10
+  no_improve_rounds: 10     # PoC-7 と同じく 10 ラウンドを回し切る
+  same_failure_rounds: 3
+  max_sends: 30
+
+chat:
+  mode: same
+
+on_finish:
+  restore: best

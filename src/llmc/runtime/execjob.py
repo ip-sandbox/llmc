@@ -27,16 +27,18 @@ class ExecResult:
     seconds: float
     timed_out: bool = False
     cancelled: bool = False
+    truncated: bool = False
 
 
-def run(cmd, *, shell: bool = False, timeout: float = 120, keys=None, max_bytes: int = 8 << 20) -> ExecResult:
+def run(cmd, *, shell: bool = False, timeout: float = 120, keys=None, max_bytes: int = 8 << 20,
+        cwd=None, env: dict | None = None) -> ExecResult:
     job = _k32.CreateJobObjectW(None, None)
     info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
     info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
     _k32.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info))
     t0 = time.time()
     p = subprocess.Popen(cmd, shell=shell, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         creationflags=CREATE_NO_WINDOW)
+                         creationflags=CREATE_NO_WINDOW, cwd=cwd, env=env)
     h = _k32.OpenProcess(PROCESS_ALL, False, p.pid)
     if h:
         _k32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(h))
@@ -63,4 +65,4 @@ def run(cmd, *, shell: bool = False, timeout: float = 120, keys=None, max_bytes:
     finally:
         _k32.CloseHandle(wintypes.HANDLE(job))
     return ExecResult(None if (timed_out or cancelled) else p.returncode, out[:max_bytes], err[:max_bytes],
-                      round(time.time() - t0, 1), timed_out, cancelled)
+                      round(time.time() - t0, 3), timed_out, cancelled, len(out) > max_bytes or len(err) > max_bytes)
