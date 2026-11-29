@@ -417,65 +417,105 @@ def c_attach(a, rep):
         s.close()
 
 
-MORE_RX = re.compile(r"その他のアクション|その他|More actions|More options|More", re.I)
+MORE_RX = re.compile(r"その他のアクション|その他|More actions|More options|More|…|⋯", re.I)
 DL_RX = re.compile(r"ダウンロード|Download", re.I)
-MENU_LABELS_JS = r"""() => Array.from(document.querySelectorAll('[role=menuitem], [role=menu] button, [role=menu] [role=button]'))
-  .map(e => (e.getAttribute('aria-label') || e.innerText || '').trim().replace(/\s+/g, ' '))
-  .filter(t => t.length <= 30 && /ダウンロード|Download|Excel|開く|Open|コピー|Copy|共有|Share|保存|Save/i.test(t))"""
+MENU_LABELS_JS = r"""() => { const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const items = Array.from(document.querySelectorAll('[role=menuitem], [role=menuitemradio], [role=option], [role=menu] button, [role=menu] [role=button]')).filter(vis);
+  return {n: items.length, labels: items.map(e => (e.getAttribute('aria-label') || e.innerText || '').trim().replace(/\s+/g, ' '))
+    .filter(t => t.length <= 30 && /ダウンロード|Download|Excel|開く|Open|コピー|Copy|共有|Share|保存|Save|CSV|xlsx/i.test(t)).slice(0, 8)}; }"""
+
+# 「Excelで開く」の付いた部分（表のカード）にマウスを重ねた扱いにして、重ねたときだけ出るボタンを出させる
+HOVER_JS = r"""() => { let n = 0;
+  for (const b of document.querySelectorAll('button')) {
+    if (!/Excel/i.test(b.getAttribute('aria-label') || b.innerText || '')) continue;
+    for (let e = b, k = 0; e && k < 6; e = e.parentElement, k++) {
+      for (const t of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove'])
+        e.dispatchEvent(new MouseEvent(t, {bubbles: t.endsWith('over') || t === 'mousemove', cancelable: true}));
+      n++;
+    }
+  }
+  return n; }"""
+
+# 最後の利用者のメッセージより後ろの候補のボタン。「Excelで開く」と同じ部分にあるものを先にする
+CANDIDATES_JS = r"""([rx]) => { const qs = Array.from(document.querySelectorAll('[data-testid=chatQuestion]'));
+  const q = qs[qs.length - 1]; const re = new RegExp(rx, 'i');
+  const lab = b => (b.getAttribute('aria-label') || b.getAttribute('title') || (b.innerText || '').trim()).slice(0, 30);
+  document.querySelectorAll('[data-llmc-more]').forEach(e => e.removeAttribute('data-llmc-more'));
+  const excel = Array.from(document.querySelectorAll('button')).filter(b => /Excel/i.test(lab(b)));
+  const near = b => excel.some(x => { for (let e = x, k = 0; e && k < 6; e = e.parentElement, k++) if (e.contains(b)) return true; return false; });
+  const bs = Array.from(document.querySelectorAll('button, [role=button]'))
+    .filter(b => !q || (q.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING))
+    .filter(b => !/Excel/i.test(lab(b)))
+    .filter(b => re.test(lab(b)) || (b.getAttribute('aria-haspopup') && near(b)))
+    .map(b => ({b, near: near(b)})).sort((x, y) => (y.near ? 1 : 0) - (x.near ? 1 : 0));
+  bs.forEach((x, i) => x.b.setAttribute('data-llmc-more', String(i)));
+  return bs.map(x => ({label: lab(x.b), near_excel: x.near, haspopup: x.b.getAttribute('aria-haspopup')})); }"""
+
+
+def find_download_item(page):
+    for role in ("menuitem", "menuitemradio", "option", "button"):
+        loc = page.get_by_role(role, name=DL_RX)
+        for i in range(min(loc.count(), 5)):
+            if loc.nth(i).is_visible():
+                return loc.nth(i), role
+    loc = page.get_by_text(DL_RX)  # 役割の無い要素のメニュー
+    for i in range(min(loc.count(), 5)):
+        if loc.nth(i).is_visible():
+            return loc.nth(i), "text"
+    return None, None
 
 
 def download_from_menu(page, tid: str) -> dict:
     """回答の後ろの「その他のアクション」（…）を順に押し、メニューの「ダウンロードする」でファイルを受け取る（組織版。利用者の確認）。
     blob: のリンクを直接押すのではなく、画面のメニューの操作として押す。"""
-    out = {"more_buttons": 0, "tried": 0}
-    after_q = r"""([rx]) => { const qs = Array.from(document.querySelectorAll('[data-testid=chatQuestion]'));
-      const q = qs[qs.length - 1]; const re = new RegExp(rx, 'i');
-      document.querySelectorAll('[data-llmc-more]').forEach(e => e.removeAttribute('data-llmc-more'));
-      const bs = Array.from(document.querySelectorAll('button')).filter(b => !q || (q.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING))
-        .filter(b => re.test(b.getAttribute('aria-label') || b.getAttribute('title') || ''));
-      bs.forEach((b, i) => b.setAttribute('data-llmc-more', String(i)));
-      return bs.map(b => (b.getAttribute('aria-label') || b.getAttribute('title') || '').slice(0, 30)); }"""
-    labels = page.evaluate(after_q, [MORE_RX.pattern])
-    out["more_buttons"] = len(labels)
-    out["more_labels"] = sorted(set(labels))[:5]
-    for i in range(min(len(labels), 4)):
-        out["tried"] += 1
+    out = {"hovered": page.evaluate(HOVER_JS)}
+    page.wait_for_timeout(800)
+    for loc in [page.get_by_role("button", name=re.compile("Excel", re.I)).nth(i) for i in range(2)]:
         try:
-            page.locator(f'[data-llmc-more="{i}"]').click(timeout=5000, force=True)
-            page.wait_for_timeout(1000)
-            items = page.evaluate(MENU_LABELS_JS)
-            dl = None
-            for role in ("menuitem", "button"):
-                loc = page.get_by_role(role, name=DL_RX)
-                if loc.count() > 0:
-                    dl = loc.first
-                    break
+            loc.hover(timeout=3000, force=True)  # 本物のマウスの移動も試す
+        except Exception:  # noqa: BLE001
+            pass
+    page.wait_for_timeout(800)
+    cands = page.evaluate(CANDIDATES_JS, [MORE_RX.pattern])
+    out["candidates"] = cands[:8]
+    tries = []
+    for i in range(min(len(cands), 6)):
+        tr = {"label": cands[i]["label"], "near_excel": cands[i]["near_excel"]}
+        tries.append(tr)
+        try:
+            btn = page.locator(f'[data-llmc-more="{i}"]')
+            btn.click(timeout=5000, force=True)
+            page.wait_for_timeout(1200)
+            tr["expanded"] = btn.get_attribute("aria-expanded", timeout=2000)
+            tr["menu"] = page.evaluate(MENU_LABELS_JS)
+            dl, role = find_download_item(page)
+            tr["download_item"] = role
             if dl is None:
-                out.setdefault("menus_without_download", []).append(items[:6])
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(500)
                 continue
-            out["menu_items"] = items[:8]
             with page.expect_download(timeout=60000) as d:
                 dl.click(timeout=5000, force=True)
             dv = d.value
             dp = OUT / f"file-{tid}-menu.bin"
             OUT.mkdir(parents=True, exist_ok=True)
             dv.save_as(str(dp))
-            b = dp.read_bytes()
+            bts = dp.read_bytes()
             name = dv.suggested_filename or ""
-            out.update({"downloaded": True, "button_index": i, "ext": Path(name).suffix.lower()[:8], "size": len(b),
-                        "zip_signature": b[:2] == b"PK", "url_kind": "blob" if dv.url.startswith("blob:") else
+            out.update({"downloaded": True, "ext": Path(name).suffix.lower()[:8], "size": len(bts),
+                        "zip_signature": bts[:2] == b"PK", "url_kind": "blob" if dv.url.startswith("blob:") else
                         "data" if dv.url.startswith("data:") else "https"})
             if out["zip_signature"]:
                 out["xlsx_check"] = check_xlsx(dp)
+            out["tries"] = tries
             return out
         except Exception as e:  # noqa: BLE001
-            out.setdefault("errors", []).append(f"{i}: {type(e).__name__}: {str(e)[:80]}")
+            tr["error"] = f"{type(e).__name__}: {str(e)[:80]}"
             try:
                 page.keyboard.press("Escape")
             except Exception:  # noqa: BLE001
                 pass
+    out["tries"] = tries
     out["downloaded"] = False
     return out
 
