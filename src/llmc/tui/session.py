@@ -691,7 +691,7 @@ class Session:
     def c_undo(self, rest: str) -> None:
         from ..cli.convert import run_undo
         j = writer.last_done(self.cfg.paths.journal)
-        if j is None or not any(str(j.run_id).startswith(p) for p in self.write_ids):   # このセッションの書き込みだけ（4 章）
+        if j is None or not any(str(j.run_id) == p or str(j.run_id).startswith(p + "-") for p in self.write_ids):   # このセッションの書き込みだけ（4 章）
             raise E.UsageError("このセッションで戻せる書き出しはありません（前の書き込みは llmc undo で戻せます）")
         self.view.heading("戻す書き出し: " + ", ".join(i["rel"] for i in j.items))
         if self.inp.choose("戻しますか？", [("y", "はい"), ("n", "いいえ")]) != "y":
@@ -735,6 +735,10 @@ class Session:
     def c_convert(self, rest: str) -> None:
         from ..cli.convert import run_convert
         args = self._subcommand(["convert", *split_args(rest)])
+        if not args.site:            # 既定のサイトではなく、セッションのサイトを使う（ブラウザを共有するため）
+            args.site = self.site
+        elif args.site != self.site:
+            raise E.UsageError(f"--site {args.site} は、セッションのサイト（{self.site}）と違うので使えません")
         rid = new_run_id()
         self.write_ids.append(rid)
         try:
@@ -748,6 +752,11 @@ class Session:
         if args.loop_command == "validate":
             L.run_validate(args, self.cfg)
             return
+        if not args.site:            # 定義の backend、無ければセッションのサイト（既定のサイトではなく）
+            from ..loop import definition as D
+            args.site = D.load(args.definition).backend or self.site
+        if args.loop_command == "run" and not args.dry_run and args.site != self.site:
+            raise E.UsageError(f"このループ定義のサイト（{args.site}）は、セッションのサイト（{self.site}）と違います")
         # 承認は、ここで入力欄の確認を使って取る（セッションの中では input() が使えない。Enter で行が終わらないため）
         if not getattr(args, "dry_run", False) and not self._loop_approved(args):   # --dry-run は実行しないので要らない
             return
@@ -755,7 +764,8 @@ class Session:
             return
         rid = new_run_id()
         self.write_ids.append(rid)
-        args.approve_exec = True
+        # 承認は記録済み。run_loop が定義を読み直して、示したものと違えば（間に変わった）NeedsApproval で止まる
+        args.non_interactive = True
         try:
             L.run_loop(args, self.cfg, self.log, rid, self.out or console.Out())
         finally:
@@ -764,9 +774,7 @@ class Session:
     def _loop_approved(self, args) -> bool:
         from ..loop import definition as D
         from ..cli import loop as L
-        defn, site, _prof, notes = L._load(args, self.cfg)
-        if site != self.site:
-            raise E.UsageError(f"このループ定義のサイト（{site}）は、セッションのサイト（{self.site}）と違います")
+        defn, _site, _prof, notes = L._load(args, self.cfg)
         if D.is_approved(defn, self.cfg):
             if args.loop_command == "approve":
                 self.view.ok("承認の記録があります")

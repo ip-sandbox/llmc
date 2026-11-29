@@ -617,10 +617,41 @@ def test_loop_in_session_asks_approval_with_tui(cfg, ws, monkeypatch, tmp_path):
     d["run"]["commands"][0]["argv"][0] = sys.executable
     (lw / "loop.yaml").write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
     ran = []
-    monkeypatch.setattr(L, "run_loop", lambda args, *a, **k: ran.append(args.approve_exec) or {})
+    monkeypatch.setattr(L, "run_loop", lambda args, *a, **k: ran.append((args.non_interactive, args.approve_exec, args.site)) or {})
     defpath = str(lw / "loop.yaml")
     sess, chat, inp, con = make(cfg, ws, [], lines=[f'/loop run "{defpath}"', f'/loop run "{defpath}"'], keys=["n", "y"])
     sess.run()
-    assert ran == [True]                    # 1 回目は承認しなかったので実行しない
+    # 1 回目は承認しなかったので実行しない。2 回目は、記録した承認で動かす（--approve-exec は付けない）
+    assert ran == [(True, False, "copilot-m365")]
     assert D.is_approved(D.load(lw / "loop.yaml"), cfg)
     assert "承認を記録しました" in shown(con)
+
+
+def test_subcommands_use_session_site(cfg, ws, monkeypatch, tmp_path):
+    import shutil
+
+    import yaml
+
+    from llmc.cli import convert as CV
+    from llmc.cli import loop as L
+    from llmc.loop import definition as D
+    cfg.data["security"]["allowed_sites"] = ["copilot-m365", "copilot-consumer"]   # 許していても、セッションと違えば断る
+    got = []
+    monkeypatch.setattr(CV, "run_convert", lambda args, *a, **k: got.append(args.site) or {})
+    example = Path(__file__).resolve().parents[1] / "examples" / "loop-tune-config"
+    lw = tmp_path / "loopws"
+    shutil.copytree(example, lw)
+    d = yaml.safe_load((lw / "loop.yaml").read_text(encoding="utf-8"))
+    d["backend"] = "copilot-consumer"
+    d["run"]["commands"][0]["argv"][0] = sys.executable
+    (lw / "loop.yaml").write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
+    monkeypatch.setattr(L, "run_loop", lambda *a, **k: pytest.fail("別のサイトのループを動かした"))
+    defpath = str(lw / "loop.yaml")
+    sess, chat, inp, con = make(cfg, ws, [], lines=[
+        "/convert -i a.csv -o a.json JSON にして", "/convert --site copilot-consumer -o b.json x",
+        f'/loop run "{defpath}"', f'/loop approve "{defpath}"'], keys=["y"])
+    sess.run()
+    out = shown(con)
+    assert got == ["copilot-m365"]                       # --site が無ければセッションのサイト
+    assert "セッションのサイト（copilot-m365）と違う" in out   # 別のサイトの convert と loop run は断る
+    assert D.is_approved(D.load(lw / "loop.yaml"), cfg)     # 承認だけなら、サイトが違っても記録できる
