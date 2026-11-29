@@ -69,7 +69,7 @@ llmc ask -i notes.md -o notes.csv "表の部分だけを CSV に"
 
 | 条件 | 方式 | 理由 |
 |---|---|---|
-| レシピで方式が決まっている | レシピの方式 | 同じ条件で繰り返すため |
+| レシピで方式が決まっている | レシピの方式（`download` なら `security.allow_download` を確かめる。spec-security 9.1） | 同じ条件で繰り返すため |
 | 出力の種類がバイナリ（5 章の表） | C | A ではバイナリを書けない（`E_BINARY_TARGET`）。B は既定では選ばない |
 | 入力に、本文に埋め込めないもの（バイナリ）がある | C | 入力の見本を llmc が作れるのは C だけ（4.3） |
 | 構造のあるデータの変換: 入力と出力がどちらも表・データの形式（`.csv`・`.tsv`・`.jsonl`・`.json`・`.xml`・`.yaml`）で、入力の合計が `convert.text_max_input_chars`（既定 6,000）を超える | C | 形式の変換の出力は、入力と同じくらいの大きさになる。出力の上限（7,000）を超えるのが見えているので、最初から C にする。スクリプトで書ける変換でもある |
@@ -110,7 +110,7 @@ A で送った回答が出力の上限を超えた場合（`E_TOO_LARGE`、`E_EL
 
 ### 4.2 添付（`--attach`）
 
-- サイトのプロファイルの `capabilities.attachments` が有効で、`--attach` を指定したときだけ使う。既定では使わない
+- サイトのプロファイルの `capabilities.attachments` が有効で、`config.yaml` の `security.allow_attach` が `true` で、`--attach` を指定したときだけ使う。既定では使わない（spec-security 9.1 の関所を通す）
 - 理由: アップロードしたファイルは利用者の OneDrive にコピーされる（review-related-projects 3 章）。チャットの本文とは別の場所に、別の保存期間で残る。組織の規程で許されるかは spec-security と open-questions で扱う
 - 使いどころ: 方式 A で、入力が本文に埋め込める大きさ（3.2 の `convert.embed_max_chars`）を超える場合。組織版で 1,000 行（約 20,000 字）の `.csv` を添付すると、AI は 1 行目・500 行目・1,000 行目の合言葉と行数をすべて正しく答えた（PoC-5）。この大きさでは全文を読む。もっと大きいファイルで全文を読むかは確かめていないので、添付を使った変換の出力は、検証（5 章）で必ず確かめる
 - 添付するのは、llmc がマスキングしたうえで run ディレクトリの `attach\` に置いた一時ファイルだけ（送信の後に消す）。拡張子が受け付けられないもの（`.ps1` など）は `.txt` を付ける。ファイルの名前は 4.1 と同じく llmc が付けた名前（`input1.csv`）にする
@@ -226,7 +226,7 @@ AI のスクリプトを受け取ったら、承認（7 章）の前に次を行
 ```
 
 - llmc のデータ（`%LOCALAPPDATA%\llmc\`）の外に置く。中に置くと、相対パス（`..\..\approvals\`）で承認の記録・レシピ・プロファイルに届いてしまうため
-- それでもスクリプトは利用者の権限で動き、どこにでも書ける（6.4）。そのため、実行の前後で `%LOCALAPPDATA%\llmc\` の `approvals\`・`recipes\`・`config.yaml`・`sites\` の更新時刻とハッシュを比べ、変わっていたら変換を失敗にして、利用者に知らせる（`E_LLMC_DATA_CHANGED`。保存はしない）
+- それでもスクリプトは利用者の権限で動き、どこにでも書ける（6.4）。そのため、実行の前後で llmc のデータと llmc 自身（対象は spec-security 7.2 の表。`config.yaml`・`masking\`・`approvals\`・`recipes\`・`sites\`・llmc の venv の `llmc` と `*.pth` など）の更新時刻とハッシュを比べ、変わっていたら変換を失敗にして、利用者に知らせる（`E_LLMC_DATA_CHANGED`。保存はしない）
 - 入力は写しを渡す。スクリプトが誤って入力を書き換えても、元のファイルは変わらない
 - 作業ディレクトリ（`cwd`）は作業の場所。スクリプトにはこの中の名前だけを渡す（4.1 の名前と同じ）
 - 実行の後に作業の場所を走査し、`output.<拡張子>` 以外に増えた・変わったファイルがあれば警告に示す（`W_EXTRA_FILES`。保存はしない）。それ以外の場所の変化は、上の llmc のデータを除いて検出しない（spec-loop 8.6 のワークスペースの走査は、変換では行わない。変換にはワークスペースが無いため）
@@ -381,6 +381,7 @@ mask: []                  # この変換だけのマスキング規則（spec-se
 | `EXIT_NEEDS_HUMAN` | 人が送信する方式を、非対話で使おうとした（spec-loop 12 章と同じ） |
 | `EXIT_RATE_LIMITED`・`EXIT_LOGIN_REQUIRED` | ループと同じ（spec-loop 11 章、spec-auth） |
 | `EXIT_BUSY` | 別の llmc が動いている（spec-runtime 3 章） |
+| `EXIT_NOT_ALLOWED` | `--attach`・`--method download`・レシピの `method: download` を、`config.yaml` の `security.allow_attach`・`security.allow_download` が `false` のまま使おうとした。許可していないサイトを使おうとした（spec-security 9 章） |
 
 ## 11. 人が送信する方式
 

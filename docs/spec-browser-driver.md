@@ -92,12 +92,16 @@ profile_version: 1
 site: copilot-m365
 display_name: Microsoft 365 Copilot Chat
 url: https://m365.cloud.microsoft/chat        # PoC で確認
+limits:                  # 上限の原本。プロンプト組み立て・書式・変換はここから読む（spec-file-protocol 11 章）
+  max_input_chars: 60000   # 確認済み（PoC-6。64,000 文字まで送れた）
+  max_output_chars: 14000  # 1 ファイルの中身と 1 提案の合計の上限。確認済み（PoC-6。組織版は 600 行・15,600 文字が出た。個人版のプロファイルは 7000）
 browser:
   channel: msedge          # PoC の結果、組織では Edge（docs/poc-findings.md）
   headless: false          # 組織の PC では Edge のヘッドレスがポリシーで禁止されている。回避しない
   window: minimized        # 起動後に最小化する（DevTools プロトコルの Browser.setWindowBounds）。最小化しても処理は間引かれなかった
   handle_signals: false    # launch_persistent_context の handle_sigint・handle_sigterm・handle_sighup を False にする（Ctrl+C でブラウザを閉じさせない。spec-runtime 5 章）。変えられない
-  crash_restore: suppress  # 前回が強制終了でも「ページを復元」の表示を出させない（起動の前に Preferences の exit_type を直す、または起動の引数。効く方法は PoC-8 の (c)。spec-runtime 2.3）
+  crash_restore: suppress  # 前回が強制終了でも「ページを復元」の表示を出させない（起動の前に Preferences の exit_type を直す。PoC-8 の (c) で効いた。spec-runtime 2.3）
+  # 起動の引数は llmc のコードの中で決め、プロファイルからは足せない（spec-security 6 章）
   locale: ja-JP
   viewport: {width: 1280, height: 900}
 
@@ -139,7 +143,7 @@ mode:
 input:
   modes: [paste_text]                         # 確認済み。貼り付けイベントでテキストを入れる。読み戻しが一致しなければ InputRejected（自動では他の方式に切り替えない）
   blank_lines: filler                         # 確認済み。空行を代わりの行にして入れる（spec-file-protocol 9.6）。raw = そのまま
-  max_chars: 8000                             # 仮。送信して測る（PoC-6）
+  # 上限は limits にまとめる（下）
   newline: paste                              # 改行の入れ方（paste / shift_enter）
   readback: paragraphs                        # 確認済み（個人版、PoC-6）。段落（<p>）ごとに textContent を読み、改行でつなぐ
 
@@ -204,7 +208,7 @@ variants:
 | 順序 | 方針 | 担当 |
 |---|---|---|
 | 1 | 送る内容の削減（変わっていないファイルを省く、ログを先頭と末尾だけにする、履歴を要約する） | プロンプト組み立て（spec-loop） |
-| 2 | 添付機能の利用（文脈ファイルを 1 つのテキストファイルにまとめて添付し、本文には指示だけを書く） | プロンプト組み立て（マスキングした一時ファイルを作る）＋ドライバ |
+| 2 | 添付機能の利用（文脈ファイルを 1 つのテキストファイルにまとめて添付し、本文には指示だけを書く）。**`security.allow_attach` が `true` で、対話で利用者が確かめたときだけ**（spec-security 9.1 の関所を通す。非対話では選ばない） | プロンプト組み立て（マスキングした一時ファイルを作る）＋ドライバ |
 | 3 | エラー | `InputRejected` |
 
 分割送信（複数回に分けて送る）は v1 では作らない。利用量が増え、AI が途中で答え始める危険があるうえ、既定で無効のまま残す利点が小さいため。

@@ -151,12 +151,12 @@ sequenceDiagram
   sites\                   サイト別プロファイルの上書き（同梱の既定値に重ねる）
   profiles\<site>\         ブラウザのプロファイル（SSO の Cookie を含む）
   state\                   いま動いている llmc の表示用の記録、送信回数の記録、1 日の上限の記録（spec-runtime 7 章）
-  journal\                 ループ以外の書き込みのジャーナルとスナップショット（llmc undo 用）
+  journal\                 書き込み中のジャーナル（起動のたびに確かめる。スナップショットは各 run の中）
   agents\                  llmc agent build の既定の出力先
   logs\                    ログ（実行 ID ごと。本文は書かない）
   diag\                    画面の不具合の報告（スクリーンショット、DOM の断片）。既定で 7 日後に削除
   history\                 対話の履歴（UC1）
-  runs\<プロジェクト>\<run-id>\   ループと変換の記録（既定の置き場所）
+  runs\<種類>\<run ID>\     run ディレクトリ（種類は loop・convert・ask・session。置き場所の原本は spec-security 5.1）
   recipes\                 利用者のレシピ
 ```
 
