@@ -72,6 +72,9 @@ def main(argv: list[str] | None = None) -> int:
     error = None
     try:
         cfg = Config.load()
+        if args.command != "doctor":  # doctor は確かめるだけで、変えない
+            from ..security.acl import ensure_private_dir
+            ensure_private_dir(cfg.paths.root)  # ログや run を書く前に、本人と SYSTEM だけの権限にする（spec-security 5.4）
         if not args.json and getattr(args, "output_encoding", None) is None and cfg.get("io.output_encoding"):
             out.encoding = cfg.get("io.output_encoding")
         log = Log(cfg.paths, run_id)
