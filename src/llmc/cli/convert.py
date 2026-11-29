@@ -10,7 +10,7 @@ from ..io import console
 from ..paths import new_token
 from ..protocol import chars, rules, textfile, validate, writer
 from ..protocol.parse import parse
-from ..protocol.paths import check_path, real_target
+from ..protocol.paths import check_path, path_key, real_target
 from ..security import masking as M
 from ..security.secretfiles import is_secret_file
 from .ask import Item, fence_for, read_files
@@ -29,15 +29,29 @@ def _output_target(args, cfg) -> tuple[Path, str, Path]:
     why = check_path(out.name)
     if why:
         raise E.UsageError(f"-o の名前が使えません: {why}")
-    if is_secret_file(out.name, cfg.get("security.secret_files_allow") or []):
-        raise E.NotAllowed(f"{out.name} は秘密の置き場所らしい名前なので書きません（spec-security 4.7）")
     if not ws.is_dir():
         raise E.UsageError(f"-o のフォルダがありません: {ws.name}")
     try:
         target = real_target(ws, out.name)
     except ValueError as e:
         raise E.UsageError(f"-o に書けません: {e}") from None
+    deny_output(target, cfg)
     return ws, out.name, target
+
+
+def deny_output(target: Path, cfg) -> None:
+    """出力先を絶対パスで確かめる（spec-file-protocol 8.3 の常時禁止、spec-security 4.7、llmc のデータの置き場所）。"""
+    full = target.resolve()
+    parts = [x.lower() for x in full.parts]
+    if any(x in (".git", ".hg", ".svn") for x in parts):
+        raise E.NotAllowed("リポジトリの管理領域（.git など）には書きません")
+    if full.name.lower() == "desktop.ini" or full.suffix.lower() in (".lnk", ".url"):
+        raise E.NotAllowed(f"{full.name} には書きません（ショートカット経由の実行を防ぐため）")
+    if is_secret_file(full, cfg.get("security.secret_files_allow") or []):
+        raise E.NotAllowed(f"{full.name} は秘密の置き場所らしいので書きません（spec-security 4.7）")
+    root = cfg.paths.root.resolve()
+    if full == root or root in full.parents:
+        raise E.NotAllowed("llmc のデータのフォルダの中には書きません")
 
 
 def build_convert_prompt(request: str, items: list[Item], masker: M.Masker, out_name: str, tid: str,
@@ -73,11 +87,13 @@ def build_convert_prompt(request: str, items: list[Item], masker: M.Masker, out_
     return "\n".join(parts), sent
 
 
-def restore_output(lines: list[str], filler: str | None, masker: M.Masker, input_sources: set) -> tuple[str, list]:
+def restore_output(lines: list[str], filler: str | None, masker: M.Masker, input_sources: set,
+                   loose_ok: set | None = None) -> tuple[str, list]:
     """受け取る側の戻し（spec-security 4.6 の順番）。伏せ字は、変換の入力が出どころのものだけ戻す（変換の例外）。"""
     restored, warns = chars.restore_lines(lines, filler)
     text = "\n".join(restored)
     good, bad = M.find_tokens(text)
+    bad = [b for b in bad if b not in (loose_ok or set())]
     if bad:
         raise _Retry("E_MASK_MALFORMED", f"形の崩れた伏せ字があります: {bad[0]}。@@LLMC-MASK-NNNN@@ の形のまま書き写してください")
     for t in good:
@@ -118,7 +134,16 @@ def run_convert(args, cfg, log, run_id: str, out: console.Out) -> dict:
         raise E.Exists(f"{out_name_user} が既にあります。上書きするなら --force を付けてください")  # 送る前に確かめる（8.1）
     items = read_files(args.input, cfg)
     request = args.request
-    if not request:
+    from .ask import _read_stdin
+    stdin = _read_stdin(args, cfg, out) if hasattr(args, "no_stdin") else None
+    if stdin is not None:
+        text_in, _enc, raw = stdin
+        if request == "-":
+            first, _, text_in = text_in.partition("\n")
+            request = first
+        if text_in.strip():
+            items.insert(0, Item(name="stdin.txt", text=text_in, raw=raw, source="file:stdin.txt"))
+    if not request or request == "-":
         raise E.UsageError("要求の文がありません（llmc convert -i 入力 -o 出力 \"要求\"）")
     out_name = "output" + ext
     masker = M.Masker(M.builtin_rules(workspace=Path.cwd()))
@@ -126,9 +151,12 @@ def run_convert(args, cfg, log, run_id: str, out: console.Out) -> dict:
     run_dir = cfg.paths.run_dir("convert", run_id)
     limit_out = int(prof["limits"]["max_output_chars"])
     input_sources = {it.source for it in items}
+    # 入力に元からある「LLMC-MASK-12」のような文字列は、形の崩れた伏せ字とみなさない
+    loose_ok = {m.group(0) for it in items for m in M.LOOSE_TOKEN_RE.finditer(it.text)}
 
     with CtrlCAsKey() as keys, Runtime(cfg, "convert", log, wait_busy=args.wait_busy or 0) as rt:
-        writer.recover(cfg.paths.journal, console.err)
+        if not args.dry_run:
+            writer.recover(cfg.paths.journal, console.err)
         problem = None
         drv = None
         n_sends = 0
@@ -143,11 +171,14 @@ def run_convert(args, cfg, log, run_id: str, out: console.Out) -> dict:
                 return {"dry_run": True, "prompt": prompt, "chars": len(prompt)}
             if n_sends >= MAX_SENDS:
                 break
+            if not args.ignore_rate_limit:
+                sends.check_rate_limited(site)
+            sends.check(cfg.get("limits.sends_per_hour"), cfg.get("limits.sends_per_day"))
             if drv is None:
-                if not args.ignore_rate_limit:
-                    sends.check_rate_limited(site)
-                sends.check(cfg.get("limits.sends_per_hour"), cfg.get("limits.sends_per_day"))
                 run_dir.mkdir(parents=True, exist_ok=True)
+                (run_dir / "request.json").write_text(json.dumps(
+                    {"method": "text", "inputs": [{"name": it.name, "bytes": len(it.raw)} for it in items],
+                     "output": out_name_user}, ensure_ascii=False), encoding="utf-8")
                 if len(masker.table):
                     masker.table.save(run_dir / "masks.json")
                 console.err("Edge を開いています…")
@@ -167,25 +198,33 @@ def run_convert(args, cfg, log, run_id: str, out: console.Out) -> dict:
             if res.cancelled:
                 raise E.Cancelled("取り消しました（何も書いていません）")
             (turn / "answer.html").write_text(res.html or "", encoding="utf-8")
-            prop = parse(segments(res.html or ""), tid, rev=rules.rev())
+            prop = parse(segments(res.html or ""), tid, rev=rules.rev(),
+                         base_texts={path_key(out_name): "\n".join(sent.values())})  # 入力にある「...」の行は省略とみなさない
             log("parsed", kind=prop.kind, code=",".join(sorted(prop.error_codes()))[:80])
             try:
-                text = _accept(prop, out_name, filler, masker, input_sources, ext, limit_out)
+                text, warns = _accept(prop, out_name, filler, masker, input_sources, ext, limit_out, loose_ok)
             except _Retry as r:
                 # 省略が 2 回続いたら、出力の上限を超えたとみなして止める（spec-file-protocol 6.6）
                 if r.code == "E_TOO_LARGE" or (r.code == "E_ELIDED" and problem and problem.startswith("E_ELIDED")):
                     raise E.TooLarge("出力が 1 回の回答の上限を超えたと見られます。入力を分けるか、M5 の方式 C を使ってください") from None
-                problem = f"{r.code}: {r.message}"
+                problem = masker.mask(f"{r.code}: {r.message}", "history").text  # 送り直しの文にも伏せ字をかける
                 console.err(f"回答に問題がありました（{r.code}）。作り直しを頼みます")
                 continue
+            for w in warns:
+                out.warnings.append(w)
+                if w["code"] == "W_ENTITY_RESTORED":
+                    console.err(f"&lt; と &gt; を < と > に戻しました（{w['count']} か所）。HTML・XML のエスケープが要る場合は確かめてください")
             return _save(args, cfg, run_id, run_dir, ws, out_name_user, target, text, out, n_sends, res)
         raise E.ConvertFailed(f"作り直しを {RETRIES} 回頼んでも、使える出力になりませんでした（最後の問題: {problem}）")
 
 
-def _accept(prop, out_name: str, filler, masker, input_sources: set, ext: str, limit_out: int) -> str:
+def _accept(prop, out_name: str, filler, masker, input_sources: set, ext: str, limit_out: int,
+            loose_ok: set | None = None) -> tuple[str, list]:
     if prop.kind == "no_protocol":
         raise _Retry("E_NO_PROTOCOL", "書式（LLMC-PLAN・LLMC-FILE・LLMC-DONE）が見つかりません")
     if prop.kind == "truncated":
+        if "E_SPLIT_BLOCK" in prop.error_codes():
+            raise _Retry("E_SPLIT_BLOCK", "ファイルのコードブロックが途中で分かれました。中身にあるバッククォートの連続より長いフェンス（バッククォート5個以上）で囲んでください")
         raise _Retry("E_NO_DONE", "回答が途中で切れています。出力のファイル全体を最後まで書いてください")
     if prop.kind == "empty":
         raise _Retry("E_EMPTY", "出力のファイルがありません")
@@ -194,21 +233,28 @@ def _accept(prop, out_name: str, filler, masker, input_sources: set, ext: str, l
             raise _Retry("E_ELIDED", "「...」で省略した行があります。省略せずに全体を書いてください")
         e = prop.errors[0]
         raise _Retry(e.code, e.message + (f"（{e.path}）" if e.path else ""))
-    if prop.deletes or prop.reads or len(prop.files) != 1 or prop.files[0].path.lower() != out_name.lower():
+    if prop.deletes or prop.reads or len(prop.files) != 1 or path_key(prop.files[0].path) != path_key(out_name):
         raise _Retry("E_PATH_DENIED", f"書けるのは {out_name} の 1 つだけです")
     f = prop.files[0]
     if f.base not in ("new", None):
         raise _Retry("E_STALE_BASE", f"{out_name} は新しいファイルなので base=new と書いてください")
-    text, _warns = restore_output(f.lines, filler, masker, input_sources)
+    text, warns = restore_output(f.lines, filler, masker, input_sources, loose_ok or set())
     if len(text) > limit_out:
         raise _Retry("E_TOO_LARGE", f"出力が {len(text):,} 文字で、上限 {limit_out:,} 文字を超えます")
     why = validate.check(text, ext)
     if why:
+        if any(w["code"] == "W_ENTITY_RESTORED" for w in warns) and ext in (".xml", ".svg", ".html", ".htm"):
+            why += "。&lt; という文字列そのものが要る箇所は ⟦U+0026⟧lt; と書いてください"
         raise _Retry("E_INVALID_OUTPUT", why)
-    return text
+    return text, warns
 
 
 def _save(args, cfg, run_id, run_dir, ws: Path, name: str, target: Path, text: str, out, n_sends: int, res) -> dict:
+    try:
+        target = real_target(ws, name)  # 書き込みの直前にもう一度確かめる（spec-file-protocol 8.4）
+    except ValueError as e:
+        raise E.UsageError(f"{name} に書けません: {e}") from None
+    deny_output(target, cfg)
     orig_bytes = target.read_bytes() if target.exists() else None
     if orig_bytes is not None and not args.force:
         raise E.Exists(f"{name} が送信の後にできていました。上書きするなら --force を付けてください")
@@ -220,6 +266,8 @@ def _save(args, cfg, run_id, run_dir, ws: Path, name: str, target: Path, text: s
         info = textfile.TextInfo("text", enc, nl, True, None)
     try:
         data = textfile.render(text.split("\n"), name, info)
+    except textfile.Utf16NotSupported:
+        raise E.UsageError(f"既存の {name} は UTF-16 です。v1 は UTF-16 のファイルに書けません") from None
     except textfile.EncodeError as e:
         raise E.UsageError(f"出力を書く文字コードで表せない文字があります（{e}）。--encoding utf-8 を指定してください") from None
     if console.interactive(args.non_interactive):
@@ -246,8 +294,16 @@ def run_undo(args, cfg, log) -> dict:
         j = writer.last_done(cfg.paths.journal)
         if j is None:
             raise E.UsageError("戻せる書き込みがありません")
+        files = [i["rel"] for i in j.items]
+        console.err(f"戻す書き込み: {j.run_id}（{Path(j.workspace).name} の中の " + ", ".join(files) + "）")
+        if console.interactive(args.non_interactive):
+            console.err("戻しますか？ [y/N] ")
+            if input().strip().lower() not in ("y", "yes"):
+                raise E.Cancelled("戻しませんでした")
+        elif not args.yes:
+            raise E.NeedsApproval("非対話では --yes を付けてください（何を戻すかは上に示しました）")
         try:
-            files = writer.undo(j, force=args.force)
+            writer.undo(j, journal_dir=cfg.paths.journal, force=args.force)
         except writer.WriteFailed as e:
             raise E.WriteError(str(e)) from None
         console.err("戻しました: " + ", ".join(files))

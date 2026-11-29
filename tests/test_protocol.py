@@ -206,7 +206,7 @@ def test_apply_and_undo(tmp_path):
     j = writer.apply(changes, journal_dir=jdir, run_dir=run, run_id="R1", workspace=ws)
     assert j.state == "done" and (ws / "a.txt").read_bytes() == b"new\n" and (ws / "d/b.txt").exists()
     last = writer.last_done(jdir)
-    writer.undo(last)
+    writer.undo(last, journal_dir=jdir)
     assert (ws / "a.txt").read_bytes() == b"old\n" and not (ws / "d").exists()
 
 
@@ -230,20 +230,121 @@ def test_apply_rolls_back_on_failure(tmp_path, monkeypatch):
     assert (ws / "a.txt").read_bytes() == b"old\n" and not (ws / "b.txt").exists()
 
 
-def test_recover_unfinished_journal(tmp_path):
+def _writing_journal(tmp_path, cur: bytes | None, existed=True):
     ws = tmp_path / "ws"
     ws.mkdir()
-    (ws / "a.txt").write_bytes(b"half-written\n")
+    if cur is not None:
+        (ws / "a.txt").write_bytes(cur)
     run = tmp_path / "run"
     (run / "snapshot").mkdir(parents=True)
+    (run / "written").mkdir(parents=True)
     (run / "snapshot" / "0.bin").write_bytes(b"old\n")
+    (run / "written" / "0.bin").write_bytes(b"llmc wrote\n")
     j = writer.Journal(tmp_path / "j", run, "R3", ws)
-    j.items = [{"n": 0, "rel": "a.txt", "target": str(ws / "a.txt"), "existed": True, "op": "write", "done": False,
-                "snapshot": "0.bin", "made_dirs": []}]
+    item = {"n": 0, "rel": "a.txt", "target": str(ws / "a.txt"), "existed": existed, "op": "write", "done": False,
+            "written": "0.bin", "made_dirs": []}
+    if existed:
+        item["snapshot"] = "0.bin"
+    j.items = [item]
     j.state = "writing"
     j.save()
+    return ws
+
+
+def test_recover_restores_what_llmc_wrote(tmp_path):
+    ws = _writing_journal(tmp_path, b"llmc wrote\n")
     assert writer.recover(tmp_path / "j", err=lambda m: None) == 1
     assert (ws / "a.txt").read_bytes() == b"old\n"
+    assert writer.Journal.load(tmp_path / "j" / "R3.json").state == "rolled_back"
+
+
+def test_recover_does_not_touch_files_changed_since(tmp_path):
+    """強制終了の後に利用者が直したファイルは、古いスナップショットで上書きしない。"""
+    ws = _writing_journal(tmp_path, b"user edited\n")
+    msgs = []
+    writer.recover(tmp_path / "j", err=msgs.append)
+    assert (ws / "a.txt").read_bytes() == b"user edited\n"
+    assert writer.Journal.load(tmp_path / "j" / "R3.json").state == "rollback_failed" and "a.txt" in msgs[0]
+
+
+def test_recover_does_not_delete_file_made_by_others(tmp_path):
+    """まだ作っていない新しいファイルの場所に、別のプロセスが作ったファイルを消さない。"""
+    ws = _writing_journal(tmp_path, b"USER DATA\n", existed=False)
+    writer.recover(tmp_path / "j", err=lambda m: None)
+    assert (ws / "a.txt").read_bytes() == b"USER DATA\n"
+
+
+def test_rollback_keeps_user_file_on_exists_race(tmp_path, monkeypatch):
+    """新しいファイルを作る直前に利用者が同じ名前で作っていたら、書き込みは失敗し、利用者のファイルは残る。"""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    real = writer._write_tmp
+
+    def racing(target, data):
+        tmp = real(target, data)
+        target.write_bytes(b"USER DATA\n")
+        return tmp
+    monkeypatch.setattr(writer, "_write_tmp", racing)
+    with pytest.raises(writer.WriteFailed):
+        writer.apply([writer.Change("a.txt", ws / "a.txt", b"llmc\n")], journal_dir=tmp_path / "j", run_dir=tmp_path / "r",
+                     run_id="R5", workspace=ws)
+    assert (ws / "a.txt").read_bytes() == b"USER DATA\n"
+    assert [p.name for p in ws.iterdir()] == ["a.txt"]   # 一時ファイルが残らない
+
+
+def test_new_dirs_are_removed_by_undo_even_after_retry(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    real = writer._create_new
+    calls = {"n": 0}
+
+    def flaky(target, data):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise PermissionError("架空の一時的な失敗")
+        return real(target, data)
+    monkeypatch.setattr(writer, "_create_new", flaky)
+    monkeypatch.setattr(writer.time, "sleep", lambda s: None)
+    j = writer.apply([writer.Change("a/b/c.txt", ws / "a" / "b" / "c.txt", b"x\n")], journal_dir=tmp_path / "j",
+                     run_dir=tmp_path / "r", run_id="R6", workspace=ws)
+    writer.undo(j, journal_dir=tmp_path / "j")
+    assert list(ws.iterdir()) == []
+
+
+def test_undo_with_missing_snapshot_changes_nothing(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "a.txt").write_bytes(b"old-a\n")
+    (ws / "b.txt").write_bytes(b"old-b\n")
+    j = writer.apply([writer.Change("a.txt", ws / "a.txt", b"new-a\n", existed=True),
+                      writer.Change("b.txt", ws / "b.txt", b"new-b\n", existed=True)],
+                     journal_dir=tmp_path / "j", run_dir=tmp_path / "r", run_id="R7", workspace=ws)
+    (tmp_path / "r" / "snapshot" / "0.bin").unlink()
+    with pytest.raises(writer.WriteFailed):
+        writer.undo(j, journal_dir=tmp_path / "j")
+    assert (ws / "a.txt").read_bytes() == b"new-a\n" and (ws / "b.txt").read_bytes() == b"new-b\n"
+
+
+def test_unsupported_version_is_invalid():
+    segs = ok_answer()
+    segs[-1] = C(f"LLMC-DONE v=2 id={TID}")
+    assert parse(segs, TID).kind == "invalid"
+
+
+def test_python_stub_ellipsis_is_not_elision():
+    p = parse(ok_answer(body="class P(Protocol):\n    def f(self): ...\n    ...", path="a.py"), TID)
+    assert p.kind == "complete", [e.code for e in p.errors]
+
+
+def test_empty_file_renders_empty():
+    assert textfile.render([""], "a.txt", None) == b""
+
+
+def test_xml_and_svg_validate():
+    from llmc.protocol import validate
+    assert validate.check("<r><a>1</a></r>", ".xml") is None
+    assert validate.check('<svg xmlns="http://www.w3.org/2000/svg"/>', ".svg") is None
+    assert validate.check("<r><a></r>", ".xml") is not None
 
 
 def test_undo_refuses_if_changed_after(tmp_path):
@@ -253,5 +354,5 @@ def test_undo_refuses_if_changed_after(tmp_path):
                      run_id="R4", workspace=ws)
     (ws / "n.txt").write_bytes(b"edited by user\n")
     with pytest.raises(writer.WriteFailed):
-        writer.undo(j)
+        writer.undo(j, journal_dir=tmp_path / "j")
     assert (ws / "n.txt").read_bytes() == b"edited by user\n"

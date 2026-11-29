@@ -92,7 +92,7 @@ def parse(segments: list, tid: str, *, rev: str | None = None, base_texts: dict 
 
     def note_after_done(kind: str):
         nonlocal after_done
-        if p.done is not None and kind != "DONE":
+        if p.done is not None and kind not in ("DONE", "END"):
             after_done = True
 
     for si, seg in enumerate(segments):
@@ -163,7 +163,9 @@ def parse(segments: list, tid: str, *, rev: str | None = None, base_texts: dict 
             any_directive = True
             note_after_done(kind)
             if not same_id(a):
-                if kind != "END":
+                if kind == "END":
+                    p.warnings.append(Issue("W_STRAY_END", path=a.get("path")))
+                else:
                     p.errors.append(Issue("E_ID_MISMATCH", f"ID が違う: {a.get('id')}"))
                 continue
             if kind == "FILE":
@@ -210,8 +212,10 @@ def _done(p: Proposal, a: dict, rev: str | None) -> None:
         p.errors.append(Issue("E_MULTIPLE_DONE", "終了行が 2 つ以上ある"))
         return
     p.done = a
-    if a.get("v") != "1":
+    if a.get("v") is None:
         p.warnings.append(Issue("W_VERSION_MISMATCH"))
+    elif a.get("v") != "1":
+        p.errors.append(Issue("E_UNSUPPORTED_VERSION", f"書式の版 v={a.get('v')} には対応していない（v=1 だけ）"))
     if rev and a.get("rev") and a.get("rev") != rev:
         p.warnings.append(Issue("W_REV_MISMATCH"))
 
@@ -268,8 +272,12 @@ def _check_elision(p: Proposal, base_texts: dict) -> None:
     for f in p.files:
         orig = base_texts.get(path_key(f.path))
         orig_lines = orig.split("\n") if orig is not None else []
-        n_dots = sum(1 for x in f.lines if ELIDED_LINE.match(x))
-        if n_dots > sum(1 for x in orig_lines if ELIDED_LINE.match(x)):
+        is_py = f.path.lower().endswith((".py", ".pyi"))
+
+        def elided(x: str) -> bool:  # Python の字下げした ...（スタブ・Protocol）は省略ではない
+            return bool(ELIDED_LINE.match(x)) and not (is_py and x[:1] in (" ", "	"))
+        n_dots = sum(1 for x in f.lines if elided(x))
+        if n_dots > sum(1 for x in orig_lines if elided(x)):
             p.errors.append(Issue("E_ELIDED", "「...」だけの行がある（省略）", f.path))
         orig_text = "\n".join(orig_lines)
         new_words = [x for x in f.lines if ELISION_WORDS.search(x) and x not in orig_text]
@@ -279,7 +287,7 @@ def _check_elision(p: Proposal, base_texts: dict) -> None:
             p.warnings.append(Issue("W_SUSPECT_ELISION", "行数が半分以下に減った", f.path))
 
 
-INVALID_FIRST = {"E_ID_MISMATCH", "E_HEADER_IN_INFO", "E_MULTIPLE_DONE", "E_AFTER_DONE", "E_RENDERED_DIRECTIVE"}  # E_SPLIT_BLOCK は未完（truncated）
+INVALID_FIRST = {"E_ID_MISMATCH", "E_HEADER_IN_INFO", "E_MULTIPLE_DONE", "E_AFTER_DONE", "E_RENDERED_DIRECTIVE", "E_UNSUPPORTED_VERSION"}  # E_SPLIT_BLOCK は未完（truncated）
 
 
 def _classify(p: Proposal, any_directive: bool) -> str:

@@ -56,11 +56,13 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--dry-run", action="store_true", help="送る本文を示し、送らない")
     c.add_argument("--timeout", type=float, metavar="秒")
     c.add_argument("--ignore-rate-limit", action="store_true")
+    c.add_argument("--no-stdin", action="store_true", help="stdin を読まない")
     _convert_opts(c)
     _common(c)
 
     u = sub.add_parser("undo", help="直前の書き込みを元に戻す")
     u.add_argument("--force", action="store_true", help="書いた後に変わったファイルも戻す")
+    u.add_argument("--yes", action="store_true", help="確かめずに戻す（非対話のとき）")
     _common(u)
 
     lg = sub.add_parser("login", help="Edge の画面でログインし直す")

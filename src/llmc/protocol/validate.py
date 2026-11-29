@@ -46,7 +46,7 @@ def check(text: str, ext: str) -> str | None:
             parser = xml.sax.make_parser()
             parser.setFeature(xml.sax.handler.feature_external_ges, False)  # 外部の実体を読まない
             parser.setFeature(xml.sax.handler.feature_external_pes, False)
-            xml.dom.minidom.parseString(text.encode("utf-8"), parser)
+            xml.dom.minidom.parseString(text, parser)  # parser を渡す形は str を取る
         elif ext == ".py":
             compile(text, "output.py", "exec")
     except json.JSONDecodeError as e:

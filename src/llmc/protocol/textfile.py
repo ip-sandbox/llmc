@@ -63,6 +63,10 @@ def new_file_format(path: str) -> tuple[str, str]:
     return "utf-8", "\n"
 
 
+class Utf16NotSupported(ValueError):
+    """既存のファイルが UTF-16（v1 は書き込みに対応しない）。"""
+
+
 class EncodeError(ValueError):
     def __init__(self, ch: str, line: int):
         super().__init__(f"{line} 行目の文字 {ch!r} を表せない")
@@ -73,7 +77,7 @@ def render(lines: list[str], path: str, orig: TextInfo | None) -> bytes:
     """書き込むバイト列（9.4）。lines は LF でそろえ、戻しの済んだ行の並び（最終行の後の改行は含めない）。"""
     if orig is not None and orig.kind == "text":
         if orig.encoding in ("utf-16-le", "utf-16-be"):
-            raise EncodeError("(UTF-16)", 0)  # v1 は UTF-16 の書き込みに対応しない（9.1）
+            raise Utf16NotSupported()  # v1 は UTF-16 の書き込みに対応しない（9.1）
         newline = orig.newline or new_file_format(path)[1]
         final = orig.final_newline if orig.newline else True
         enc = orig.encoding
@@ -82,6 +86,8 @@ def render(lines: list[str], path: str, orig: TextInfo | None) -> bytes:
     else:
         enc, newline = new_file_format(path)
         final = True
+    if lines == [""]:  # 中身が 0 行なら空のファイル（4.4）
+        return b"\xef\xbb\xbf" if enc == "utf-8-sig" else b""
     text = newline.join(lines) + (newline if final and lines else "")
     codec = "utf-8" if enc == "utf-8-sig" else enc
     try:
