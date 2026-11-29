@@ -8,7 +8,8 @@
   mask        送信 1 回。(f) マスクの文字列 @@LLMC-MASK-0001@@ がそのまま書き返されるか
   attach      送信 1 回。(d) 架空の CSV（1,000 行、先頭・中ほど・末尾に合言葉）を添付し、AI が全文を読むか
               ※ 添付したファイルは利用者の OneDrive にコピーされることがある（架空のデータだけを使う）
-  file        送信 1 回。(d) .xlsx を作らせ、ダウンロードのリンクの形を記録し、押さずにページの中の fetch で取り出す
+  file        送信 1 回。(d) .xlsx を作らせ、ダウンロードのリンクの形を記録し、押さずにページの中の fetch で取り出す。
+              続けて、回答の後ろの「その他のアクション」（…）の「ダウンロードする」を押して受け取り、中身を確かめる
               --click を付けたときだけ、リンクを押してダウンロードを受け取る（blob: で Edge が落ちた報告があるため既定では押さない）
 
 使い方（組織の PC）:
@@ -416,6 +417,82 @@ def c_attach(a, rep):
         s.close()
 
 
+MORE_RX = re.compile(r"その他のアクション|その他|More actions|More options|More", re.I)
+DL_RX = re.compile(r"ダウンロード|Download", re.I)
+MENU_LABELS_JS = r"""() => Array.from(document.querySelectorAll('[role=menuitem], [role=menu] button, [role=menu] [role=button]'))
+  .map(e => (e.getAttribute('aria-label') || e.innerText || '').trim().replace(/\s+/g, ' '))
+  .filter(t => t.length <= 30 && /ダウンロード|Download|Excel|開く|Open|コピー|Copy|共有|Share|保存|Save/i.test(t))"""
+
+
+def download_from_menu(page, tid: str) -> dict:
+    """回答の後ろの「その他のアクション」（…）を順に押し、メニューの「ダウンロードする」でファイルを受け取る（組織版。利用者の確認）。
+    blob: のリンクを直接押すのではなく、画面のメニューの操作として押す。"""
+    out = {"more_buttons": 0, "tried": 0}
+    after_q = r"""([rx]) => { const qs = Array.from(document.querySelectorAll('[data-testid=chatQuestion]'));
+      const q = qs[qs.length - 1]; const re = new RegExp(rx, 'i');
+      document.querySelectorAll('[data-llmc-more]').forEach(e => e.removeAttribute('data-llmc-more'));
+      const bs = Array.from(document.querySelectorAll('button')).filter(b => !q || (q.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING))
+        .filter(b => re.test(b.getAttribute('aria-label') || b.getAttribute('title') || ''));
+      bs.forEach((b, i) => b.setAttribute('data-llmc-more', String(i)));
+      return bs.map(b => (b.getAttribute('aria-label') || b.getAttribute('title') || '').slice(0, 30)); }"""
+    labels = page.evaluate(after_q, [MORE_RX.pattern])
+    out["more_buttons"] = len(labels)
+    out["more_labels"] = sorted(set(labels))[:5]
+    for i in range(min(len(labels), 4)):
+        out["tried"] += 1
+        try:
+            page.locator(f'[data-llmc-more="{i}"]').click(timeout=5000, force=True)
+            page.wait_for_timeout(1000)
+            items = page.evaluate(MENU_LABELS_JS)
+            dl = None
+            for role in ("menuitem", "button"):
+                loc = page.get_by_role(role, name=DL_RX)
+                if loc.count() > 0:
+                    dl = loc.first
+                    break
+            if dl is None:
+                out.setdefault("menus_without_download", []).append(items[:6])
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(500)
+                continue
+            out["menu_items"] = items[:8]
+            with page.expect_download(timeout=60000) as d:
+                dl.click(timeout=5000, force=True)
+            dv = d.value
+            dp = OUT / f"file-{tid}-menu.bin"
+            OUT.mkdir(parents=True, exist_ok=True)
+            dv.save_as(str(dp))
+            b = dp.read_bytes()
+            name = dv.suggested_filename or ""
+            out.update({"downloaded": True, "button_index": i, "ext": Path(name).suffix.lower()[:8], "size": len(b),
+                        "zip_signature": b[:2] == b"PK", "url_kind": "blob" if dv.url.startswith("blob:") else
+                        "data" if dv.url.startswith("data:") else "https"})
+            if out["zip_signature"]:
+                out["xlsx_check"] = check_xlsx(dp)
+            return out
+        except Exception as e:  # noqa: BLE001
+            out.setdefault("errors", []).append(f"{i}: {type(e).__name__}: {str(e)[:80]}")
+            try:
+                page.keyboard.press("Escape")
+            except Exception:  # noqa: BLE001
+                pass
+    out["downloaded"] = False
+    return out
+
+
+def check_xlsx(path: Path) -> dict:
+    """ダウンロードした .xlsx を ZIP として開き、架空のデータ（りんご・みかん・ぶどう）が入っているかを見る。"""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = z.namelist()
+            text = "".join(z.read(n).decode("utf-8", "replace") for n in names if n.startswith("xl/") and n.endswith(".xml"))
+        return {"sheets": sum(1 for n in names if n.startswith("xl/worksheets/")),
+                "data_found": {w: (w in text) for w in ("りんご", "みかん", "ぶどう", "品目", "数量")}}
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {str(e)[:60]}"}
+
+
 def c_file(a, rep):
     import base64
 
@@ -453,8 +530,10 @@ def c_file(a, rep):
                 res["click"] = {"saved": True, "size": dp.stat().st_size, "zip_signature": dp.read_bytes()[:2] == b"PK"}
             except Exception as e:  # noqa: BLE001
                 res["click"] = {"saved": False, "error": str(e)[:120]}
+        res["menu"] = download_from_menu(s.page, tid)
         res["edge_alive"] = not s.page.is_closed()
-        ok = bool(res.get("fetch", {}).get("zip_signature") or res.get("click", {}).get("zip_signature"))
+        ok = bool(res.get("fetch", {}).get("zip_signature") or res.get("click", {}).get("zip_signature")
+                  or res["menu"].get("zip_signature"))
         rep.add("(d) ファイルの作成", ".xlsx", "OK" if ok else "WARN", res)
         save(f"file-{tid}-answer.txt", got["text"])
     finally:

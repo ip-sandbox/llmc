@@ -270,7 +270,7 @@ $env:POC_URL = "https://m365.cloud.microsoft/chat"
 .\.venv\Scripts\python.exe poc5_org\features.py stop --url $env:POC_URL         # (c) 長い回答を停止ボタンで止め、その後のコピーの形
 .\.venv\Scripts\python.exe poc5_org\features.py mask --url $env:POC_URL         # (f) @@LLMC-MASK-0001@@ がそのまま書き返されるか
 .\.venv\Scripts\python.exe poc5_org\features.py attach --url $env:POC_URL       # (d) 架空の CSV（1,000 行）を添付し、先頭・中ほど・末尾の合言葉を読めるか
-.\.venv\Scripts\python.exe poc5_org\features.py file --url $env:POC_URL         # (d) .xlsx を作らせ、リンクの形と、押さずに取り出せるか
+.\.venv\Scripts\python.exe poc5_org\features.py file --url $env:POC_URL         # (d) .xlsx を作らせ、リンクの形と、押さずに取り出せるか。「その他のアクション」の「ダウンロードする」でも受け取る
 ```
 
 - `attach` で添付したファイルは、利用者の OneDrive にコピーされることがある。架空のデータだけを使う。気になる場合は、後で OneDrive の「Microsoft Copilot Chat Files」などのフォルダから消す
