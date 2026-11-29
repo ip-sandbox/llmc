@@ -129,7 +129,7 @@ selectors:
   attach_button:    []
   file_input:       ["input[type=file]"]
   attachment_ready: []
-  download_link:    []
+  download_link:    ["a[href^='blob:']", "a[download]"]   # PoC-5: 組織版の .json は blob: のリンク
   agent_picker:     []
 
 mode:
@@ -319,7 +319,10 @@ variants:
 ### 7.3 回答に含まれるファイル
 
 - 回答の要素の中で `download_link` に一致するリンクを `artifacts` として返す（名前、種類、リンク先）
-- ダウンロードは `download()` で行い、`page.expect_download()` で受け取る。リンクが新しいタブで開く、または OneDrive・SharePoint への保存になる場合の扱いは、Copilot での挙動を調べてから決める（spec-convert、open-questions）
+- 組織版の Copilot に `.json` を作らせると、回答の後ろに `blob:` のリンクが出た（PoC-5、2026-11-29）。**リンクを押さずに**、ページの中で `fetch(a.href, {credentials: "include"})` して中身を取り出せ、正しい JSON だった。Edge は落ちなかった
+- `download()` はこの方式にする: 回答の要素の中のリンクのうち、`blob:`・`data:`・同じ生成元のもの、`download` 属性のあるもの、名前の拡張子が依頼したものに一致するものを候補にし、ページの中の `fetch` で取り出す。`blob:` のリンクは押さない（押すと Edge が落ちた報告がある。review-related-projects 3 章）
+- 取り出せなかった場合だけ、回答の「その他のアクション」の「ダウンロードする」を押して `page.expect_download()` で受け取る（組織版にこのメニューがあると利用者が確認。押す経路は PoC で成功していないので、予備とする）
+- Excel・Word を作らせると、画面の右側に Office の Web 版が開き、画面の作りが大きく変わる。ドライバはテキストの形式（`.json`・`.csv`・`.yaml`・`.txt` など）だけを扱う（spec-convert の方式 B）
 
 ## 8. 会話の操作
 
