@@ -36,7 +36,7 @@ def run_doctor(args, cfg, out) -> dict:
     else:
         checks.append(_check("データのフォルダ", True, "まだ無い（最初の実行で作る）"))
     allowed = cfg.get("security.allowed_sites") or []
-    checks.append(_check("送ってよいサイト", "copilot-consumer" not in allowed, ", ".join(allowed)
+    checks.append(_check("送ってよいサイト", True, ", ".join(allowed)
                          + ("（個人版を含む。会社のデータを送らないこと）" if "copilot-consumer" in allowed else "")))
     checks.append(_check("添付・ダウンロード", True, f"添付 {'有効' if cfg.get('security.allow_attach') else '無効'}、"
                          f"ダウンロード {'有効' if cfg.get('security.allow_download') else '無効'}"))
@@ -46,5 +46,6 @@ def run_doctor(args, cfg, out) -> dict:
     od = os.environ.get("OneDrive") or os.environ.get("OneDriveCommercial")
     inside = bool(od) and str(root).lower().startswith(str(Path(od)).lower())
     checks.append(_check("OneDrive の同期の外", not inside, ""))
+    checks.append(_check("リモートデバッグのポート", True, "llmc は Edge の起動の引数にポートを付けない（パイプで接続する）"))
     ok = all(c["ok"] for c in checks)
     return {"status": "ok" if ok else "error", "ok": ok, "checks": checks}

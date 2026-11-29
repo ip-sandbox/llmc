@@ -9,6 +9,10 @@ from ..errors import LocalLimit, RateLimited
 from ..paths import Paths
 
 
+LOG_KEYS = {"command", "ok", "detail", "site", "chars", "inputs", "masked", "by_id", "method", "seconds",
+            "cancelled", "code", "stage"}
+
+
 class Log:
     """JSON Lines。1 行に時刻、run ID、イベントの名前、数値などの項目だけ。"""
 
@@ -21,6 +25,8 @@ class Log:
     def __call__(self, event: str, **kw) -> None:
         rec = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "run": self.run_id, "event": event}
         for k, v in kw.items():
+            if k not in LOG_KEYS:  # 書いてよい項目だけ（本文や値をうっかり書かないため）
+                continue
             if isinstance(v, (int, float, bool)) or v is None:
                 rec[k] = v
             elif isinstance(v, str) and len(v) <= 80:  # 短い符号（エラーの名前、方式の名前）だけ

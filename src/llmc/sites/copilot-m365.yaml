@@ -15,6 +15,7 @@ selectors:
   copy: "button[aria-label='応答のコピー'], button[aria-label='応答をコピー'], button[aria-label='Copy response']"
   stop: "button[aria-label*='生成を停止'], button[aria-label*='応答の停止'], button[aria-label*='Stop generating'], button[aria-label*='Stop responding']"
   question: "[data-testid=chatQuestion]"
+  notice: "[role=alert], [role=status], [class*=MessageBar]"   # 通知の要素。会話を含む要素は除いて当てる（spec-browser-driver 3.2）
   new_chat: null            # 新しい会話は url を開き直して作る（PoC）
 input:
   blank_lines: filler       # 空行を空白だけの行にして貼る（spec-file-protocol 9.6）
@@ -23,9 +24,10 @@ completion:
   stable_no_done_s: 60
   first_token_s: 120
   total_s: 900
+  stall_s: 180              # 停止ボタンが出たまま本文が変わらない時間（spec-browser-driver 6.3）
 login:
   url_patterns: ["^https://login\\.microsoftonline\\.com/", "^https://login\\.live\\.com/"]
-  resume_button: "Sign in|サインイン|Log in|ログイン"
+  resume_button: "Sign in|サインイン|Log in|ログイン"   # ボタンの名前の全体と一致させる
   wait_ready_s: 45
   credential_selectors: ["input[type=password]", "input[type=email]"]
 rate_limit_patterns: ["上限に達しました", "利用制限", "too many requests", "rate limit"]

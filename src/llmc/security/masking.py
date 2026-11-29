@@ -24,6 +24,9 @@ PLACEHOLDER_PREFIX = "@@LLMC-MASK-"
 UNTRUSTED_MAX_PATTERN = 200
 UNTRUSTED_TIMEOUT_S = 1.0
 REDETECT_MIN = 4
+# 文脈で伏せる値（利用者名、パス、PC 名）。一度伏せても、文脈の無い場所では探し直さない（ふつうの語を伏せないため）。
+# これらの規則は毎回すべての文字列に当たるので、探し直さなくても漏れない
+CONTEXT_RULES = {"username", "userprofile", "workspace", "computername", "userdomain"}
 
 
 class MaskTimeout(SafetyStop):
@@ -61,13 +64,16 @@ DEFAULT_REGEX = [
     ("bearer", r"\bbearer\s+(?P<secret>[A-Za-z0-9._~+/=-]{16,})", True),
     ("aws-key", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", False),
     ("jwt", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])", False),
+    ("basic-auth", r"\bbasic\s+(?P<secret>[A-Za-z0-9+/]{12,}={0,2})", True),
+    ("url-query-secret", r"[?&](?:access_token|token|api_key|apikey|key|sig|signature|password|secret|code)=(?P<secret>[^&\s#\"'<>]{6,})", True),
+    ("github-token", r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b", False),
 ]
 
 
 def compile_regex_rule(name: str, pattern: str, ignore_case: bool = False, trusted: bool = True) -> Rule:
     if not trusted and len(pattern) > UNTRUSTED_MAX_PATTERN:
         raise UsageError(f"マスキングの規則 {name} の正規表現が長すぎます（{UNTRUSTED_MAX_PATTERN} 文字まで）")
-    if "(?<" in pattern.replace("(?<secret>", "").replace("(?P<", ""):
+    if not trusted and "(?<" in pattern.replace("(?P<", ""):
         raise UsageError(f"マスキングの規則 {name} に後読みがあります。範囲は名前付きのグループ secret で示してください")
     try:
         c = regex.compile(pattern, regex.IGNORECASE if ignore_case else 0)
@@ -84,14 +90,24 @@ def builtin_rules(workspace: Path | None = None, env: dict | None = None) -> lis
     if prof and len(prof) >= 4:
         rules.append(Rule(name="userprofile", kind="literal", pattern=prof))
         rules.append(Rule(name="userprofile", kind="literal", pattern=prof.replace("\\", "/")))
-    for k in ("USERNAME", "COMPUTERNAME", "USERDOMAIN"):
+    user = env.get("USERNAME")
+    if user and len(user) >= 2:
+        # 利用者名は、パスとアカウントの文脈でだけ伏せる（user・admin のような語だと、コードの中の語まで伏せてしまうため）
+        u = regex.escape(user)
+        pats = [r"(?:[\\/]Users[\\/]|/home/)(?P<secret>" + u + r")(?![A-Za-z0-9_.-])"]
+        dom = env.get("USERDOMAIN")
+        if dom:
+            pats.append(r"(?<![A-Za-z0-9_-])" + regex.escape(dom) + r"\\(?P<secret>" + u + r")(?![A-Za-z0-9_.-])")
+        rules += [compile_regex_rule("username", p, ignore_case=True) for p in pats]
+    for k in ("COMPUTERNAME", "USERDOMAIN"):
         v = env.get(k)
         if v and len(v) >= 3:
             rules.append(Rule(name=k.lower(), kind="literal", pattern=v, word=True))
     if workspace is not None:
         ws = str(workspace)
-        rules.append(Rule(name="workspace", kind="literal", pattern=ws))
-        rules.append(Rule(name="workspace", kind="literal", pattern=ws.replace("\\", "/")))
+        if len(ws.rstrip("\\/")) > 3:  # ドライブの直下（C:\）は伏せない
+            rules.append(Rule(name="workspace", kind="literal", pattern=ws))
+            rules.append(Rule(name="workspace", kind="literal", pattern=ws.replace("\\", "/")))
     return rules
 
 
@@ -295,10 +311,19 @@ class Masker:
             elif r.kind == "literal":
                 found += [(s, e, r.name) for s, e in literal_spans(text, r.pattern, r.word, ignore_case=True)]
         # 一度伏せた値の再検出（4.1 の手順 2）
-        for v in list(self.table.by_value):
-            if len(v) >= REDETECT_MIN:
+        for v, ent in list(self.table.by_value.items()):
+            if len(v) >= REDETECT_MIN and not (set(ent.rule.split("+")) & CONTEXT_RULES):
                 found += [(s, e, "seen") for s, e in literal_spans(text, v, False, ignore_case=False)]
         return found
+
+    def collect(self, text: str, source: str) -> None:
+        """1 段目: 規則に当たった値を対応表に登録する（置き換えない）。送る部分をすべて collect してから mask すると、
+        後の部分で見つかった値が、先の部分にキーの文脈なしで出ていても伏せられる（部分をまたいだ漏れを防ぐ）。"""
+        if PLACEHOLDER_PREFIX in text:
+            raise PlaceholderPresent()
+        for s, e, name in self.spans(text):
+            if name != "seen" and e > s:
+                self.table.get_or_add(text[s:e], name, source)
 
     def mask(self, text: str, source: str) -> MaskResult:
         if PLACEHOLDER_PREFIX in text:

@@ -13,25 +13,24 @@ def run_login(args, cfg, log) -> dict:
 
     site = args.site or cfg.get("default_site")
     cfg.check_site_allowed(site)
-    with Runtime(cfg, "login", log, wait_busy=args.wait_busy or 0) as rt:
+    with CtrlCAsKey() as keys, Runtime(cfg, "login", log, wait_busy=args.wait_busy or 0) as rt:
         drv = rt.browser(site, minimize=False)
+        drv.keys = keys
         try:
             drv.open(resume=True)
             console.err("ログインできています")
-            return {"status": "ok", "state": "logged_in", "site": site}
+            return {"state": "logged_in", "site": site}
         except E.LoginRequired:
             pass
         rt.show_window()
         console.err("開いた Edge のウィンドウでログインしてください。終わると自動で閉じます（Ctrl+C でやめる）")
         t0 = time.time()
-        with CtrlCAsKey() as keys:
-            while time.time() - t0 < 600:
-                if keys.pressed():
-                    raise E.Cancelled("ログインの待ちをやめました")
-                st = drv.state()
-                if st == "logged_in" and not drv._signin_visible():
-                    log("login_done", seconds=round(time.time() - t0))
-                    console.err("ログインできました")
-                    return {"status": "ok", "state": "logged_in", "site": site}
-                drv.page.wait_for_timeout(1000)
+        while time.time() - t0 < 600:
+            if keys.pressed():
+                raise E.Cancelled("ログインの待ちをやめました")
+            if drv.state() == "logged_in" and not drv._signin_visible():
+                log("login_done", seconds=round(time.time() - t0))
+                console.err("ログインできました")
+                return {"state": "logged_in", "site": site}
+            drv.page.wait_for_timeout(1000)
         raise E.LoginRequired("10 分でログインが終わりませんでした")

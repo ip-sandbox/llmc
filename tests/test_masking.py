@@ -83,11 +83,43 @@ def test_placeholder_present():
 
 
 def test_literals_and_env():
-    env = {"USERPROFILE": r"C:\Users\taro", "USERNAME": "taro", "COMPUTERNAME": "PC-1234"}
-    r, _ = masked_values(r"Traceback C:\Users\taro\work\a.py on PC-1234 by taro; tarot ok", env=env)
-    assert "taro" not in r.text.replace("tarot", "")
+    env = {"USERPROFILE": r"C:\Users\taro", "USERNAME": "taro", "COMPUTERNAME": "PC-1234", "USERDOMAIN": "CORP"}
+    r, _ = masked_values(r"Traceback C:\Users\taro\work\a.py on PC-1234 as CORP\taro; D:\Users\taro\x; tarot ok", env=env)
+    assert "taro\\" not in r.text and "CORP" not in r.text
     assert "PC-1234" not in r.text
     assert "tarot" in r.text  # 語の境界
+
+
+def test_username_only_in_path_context():
+    """利用者名がふつうの語（user）でも、コードの中の語は伏せない（パスとアカウントの文脈だけ）。"""
+    env = {"USERPROFILE": r"C:\Users\user", "USERNAME": "user"}
+    m = masker(env=env)
+    m.collect(r"at C:\Users\user\app.py", "exec")
+    r = m.mask("user = get_user()  # the user is admin; /home/user/x", "request")
+    assert r.text.startswith("user = get_user()  # the user is admin")
+    assert "/home/user/" not in r.text
+
+
+def test_collect_then_mask_across_parts():
+    """後の部分（入力のファイル）で見つかった値が、先の部分（要求の文）に出ていても伏せる。"""
+    m = masker()
+    parts = [("review Hunter22x please", "request"), ("password: Hunter22x", "file:a.txt")]
+    for t, src in parts:
+        m.collect(t, src)
+    out = [m.mask(t, src).text for t, src in parts]
+    assert all("Hunter22x" not in o for o in out)
+
+
+def test_more_builtin_rules():
+    text = ("GET /x?token=abcdef123456&y=1\nAuthorization: Basic dXNlcjpwYXNzd29yZA==\n"
+            "ghp_" + "a" * 36 + "\n")
+    r, vals = masked_values(text)
+    assert "abcdef123456" in vals and "dXNlcjpwYXNzd29yZA==" in vals and ("ghp_" + "a" * 36) in vals
+
+
+def test_workspace_root_drive_not_masked():
+    m = M.Masker(M.builtin_rules(workspace=__import__("pathlib").Path("C:\\"), env={}))
+    assert m.mask("C:\\Windows", "exec").text == "C:\\Windows"
 
 
 def test_untrusted_regex_limits():

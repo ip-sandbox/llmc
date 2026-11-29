@@ -91,6 +91,8 @@ GenerationFailed = _site("GenerationFailed", "画面にエラーが表示され�
 SiteBusy = _site("SiteBusy", "停止の後、送信できない状態が続く")
 ModeMismatch = _site("ModeMismatch", "サイトのモードが設定と違う")
 ProfileInUse = _site("ProfileInUse", "プロファイルを残った Edge が使っている")
+InputBusy = _site("InputBusy", "入力欄に利用者の入力がある（spec-runtime 4.3）")
+NoCodeBlock = _err("NoCodeBlock", Exit.PROTOCOL_ERROR, "--extract code で、回答にコードブロックが無い")
 
 
 # 警告（ログと --json の warnings に入れる。止めない）
@@ -99,3 +101,5 @@ class W(str, enum.Enum):
     STDIN_LOSSY = "W_STDIN_LOSSY"
     OUTPUT_UNENCODABLE = "W_OUTPUT_UNENCODABLE"
     NO_COPY_BUTTON = "W_NO_COPY_BUTTON"
+    COPY_TEXT_ONLY = "W_COPY_TEXT_ONLY"
+    TID_NOT_FOUND = "W_TID_NOT_FOUND"

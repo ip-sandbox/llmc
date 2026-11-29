@@ -99,20 +99,43 @@ def err(msg: str) -> None:
 
 # ---------------------------------------------------------------- 入力（3.2）
 
-def decode_input(b: bytes, override: str | None = None) -> tuple[str, str]:
-    """stdin のバイト列を復号する。(文字列, 使った文字コード)"""
-    if override:
-        return b.decode(override, errors="replace"), override
+class UndecodableInput(ValueError):
+    """文字コードを判定できない（バイナリか、未対応の文字コード）。"""
+
+
+def decode_bytes(b: bytes, fallback_cp: int = 932, strict: bool = True) -> tuple[str, str]:
+    """spec-file-protocol 9.1 の順番: BOM（UTF-8・UTF-16LE・UTF-16BE）→ NUL ならバイナリ → UTF-8 → cp932。
+    strict なら、どれでも厳密に復号できないものは UndecodableInput（文字化けしたまま送らない）。"""
     if b.startswith(b"\xef\xbb\xbf"):
-        return b[3:].decode("utf-8", errors="replace"), "utf-8-sig"
-    if b.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return b.decode("utf-16", errors="replace"), "utf-16"
+        return b[3:].decode("utf-8", errors="strict" if strict else "replace"), "utf-8-sig"
+    if b.startswith(b"\xff\xfe"):
+        return b[2:].decode("utf-16-le", errors="strict" if strict else "replace"), "utf-16-le"
+    if b.startswith(b"\xfe\xff"):
+        return b[2:].decode("utf-16-be", errors="strict" if strict else "replace"), "utf-16-be"
+    if b"\x00" in b[:8192]:
+        raise UndecodableInput("バイナリ")
     try:
         return b.decode("utf-8"), "utf-8"
     except UnicodeDecodeError:
-        cp = _k32.GetConsoleCP() if has_console() else 932
-        enc = f"cp{cp or 932}"
+        pass
+    enc = f"cp{fallback_cp or 932}"
+    try:
+        return b.decode(enc), enc
+    except UnicodeDecodeError:
+        if strict:
+            raise UndecodableInput("未対応の文字コード") from None
         return b.decode(enc, errors="replace"), enc
+
+
+def decode_input(b: bytes, override: str | None = None) -> tuple[str, str]:
+    """stdin・コマンドの出力のバイト列を復号する。(文字列, 使った文字コード)。読めない文字は置き換える。"""
+    if override:
+        return b.decode(override, errors="replace"), override
+    cp = _k32.GetConsoleCP() if has_console() else 932
+    try:
+        return decode_bytes(b, cp, strict=False)
+    except UndecodableInput:
+        return b.decode("utf-8", errors="replace"), "binary"
 
 
 def looks_lossy(text: str) -> bool:
@@ -124,12 +147,13 @@ def looks_lossy(text: str) -> bool:
     return text.count("?") / len(text) > 0.05
 
 
-def read_stdin(override: str | None = None) -> tuple[str, str] | None:
-    """stdin がコンソールでなければ最後まで読む。コンソールなら None。"""
+def read_stdin(override: str | None = None) -> tuple[str, str, bytes] | None:
+    """stdin がコンソールでなければ最後まで読む。コンソールなら None。(文字列, 文字コード, 元のバイト列)"""
     if sys.stdin is None or is_console(sys.stdin):
         return None
     try:
         b = sys.stdin.buffer.read()
     except (OSError, ValueError):
         return None
-    return decode_input(b, override)
+    text, enc = decode_input(b, override)
+    return text, enc, b

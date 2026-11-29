@@ -6,7 +6,7 @@
 <html lang="ja"><head><meta charset="utf-8"><title>fake</title>
 <style>main{height:400px;overflow-y:auto} .msg{margin:4px} #box{display:inline-block;min-width:300px;min-height:20px;border:1px solid #888}</style></head>
 <body>
-<main id="log"></main>
+<main id="log" aria-live="polite" class="chat-log error-boundary"></main>
 <div id="bar">
   <span id="box" role="textbox" contenteditable="true"></span>
   <button class="fai-SendButton" aria-label="送信" id="send">送信</button>

@@ -50,10 +50,17 @@ def roundtrip(d: Driver, text="架空の質問\n\n2 行目（空行の後）", t
 
 def test_normal_copy(browser):
     r = roundtrip(make(browser, "normal"))
-    assert r.extract_method == "copy_text"
+    assert r.extract_method == "copy_html"
     assert "架空の回答です。" in r.text and "以上。" in r.text
-    assert r.html and "<pre>" in r.html
+    assert "```\nprint(1)\n```" in r.text      # コピーの HTML の <pre> からフェンスを作る
+    assert r.code_blocks == ["print(1)"]
     assert r.complete and not r.cancelled
+
+
+def test_words_in_chat_are_not_errors(browser):
+    """質問と回答の本文に、エラーや上限の語があっても、エラーにしない（会話の欄が aria-live でも）。"""
+    r = roundtrip(make(browser, "bodyerror"), text="ログに「要求を完了できませんでした」と rate limit の語がある")
+    assert r.complete and r.extract_method == "copy_html"  # RateLimited・GenerationFailed にならずに取れた
 
 
 def test_no_copy_button_falls_back_to_dom(browser):
@@ -82,7 +89,8 @@ def test_cancel_returns_partial(browser):
     class Keys:
         def pressed(self):
             return True
-    r = d.wait(tid, keys=Keys())
+    d.keys = Keys()
+    r = d.wait(tid)
     assert r.cancelled and not r.complete
     assert r.extract_method == "dom" and r.text.strip()
 
@@ -102,5 +110,16 @@ def test_put_rejects_nonempty_box(browser):
     d.open()
     d.new_chat()
     d.page.evaluate("document.getElementById('box').textContent = '利用者の入力'")
-    with pytest.raises(E.SiteError):
+    with pytest.raises(E.InputBusy):
         d.put("架空")
+
+
+def test_closed_page_is_browser_crashed(browser):
+    d = make(browser, "slow")
+    d.open()
+    d.new_chat()
+    d.put("架空（llmc のターン ID: CL0S3D）")
+    d.send("CL0S3D")
+    d.page.close()
+    with pytest.raises(E.BrowserCrashed):
+        d.wait("CL0S3D")

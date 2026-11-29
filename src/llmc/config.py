@@ -27,7 +27,7 @@ DEFAULTS = {
 # config.yaml からだけ変えられるキー（spec-security 5.2）
 SECURITY_KEYS = ("security", "convert.python")
 # サイト別プロファイルの上書きで変えられない項目（spec-security 6 章）
-LOCKED_PROFILE_KEYS = ("browser", "site")
+LOCKED_PROFILE_KEYS = ("browser", "site", "url", "automation")  # url を変えると allowed_sites を回り込めるため
 
 
 def _merge(base: dict, over: dict) -> dict:

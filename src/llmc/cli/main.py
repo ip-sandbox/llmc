@@ -37,6 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--dry-run", action="store_true", help="送る本文（伏せ字にした後）を示し、送らない")
     a.add_argument("--timeout", type=float, metavar="秒", help="回答の待ちの上限")
     a.add_argument("--ignore-rate-limit", action="store_true", help="利用の上限の記録を無視して送る")
+    a.add_argument("--no-stdin", action="store_true", help="stdin を読まない（閉じないパイプから起動するとき）")
     _common(a)
 
     lg = sub.add_parser("login", help="Edge の画面でログインし直す")
@@ -49,8 +50,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def emit_json(out: console.Out, result: dict, exit_code: E.Exit, command: str, run_id: str, error: dict | None) -> None:
     doc = {"llmc_json": 1, "status": exit_code.status, "exit_code": int(exit_code), "command": command, "run_id": run_id}
-    doc.update({k: v for k, v in (result or {}).items() if k != "status"})
-    doc["warnings"] = (result or {}).get("warnings", []) + out.warnings
+    doc.update({k: v for k, v in (result or {}).items() if k not in ("status", "warnings")})
+    doc["warnings"] = out.warnings  # エラーで終わっても、それまでの警告を残す
     doc["error"] = error
     out.write_json_bytes((json.dumps(doc, ensure_ascii=True) + "\n").encode("utf-8"))
 
@@ -66,18 +67,28 @@ def main(argv: list[str] | None = None) -> int:
     from ..runtime.record import Log
 
     run_id = new_run_id()
+    for k in ("output_encoding", "input_encoding"):
+        v = getattr(args, k, None)
+        if v:
+            import codecs
+            try:
+                codecs.lookup(v)
+            except LookupError:
+                console.err(f"llmc: 文字コードの名前が違います: {v}")
+                return int(E.Exit.USAGE)
     out = console.Out(encoding=None if args.json else console.output_encoding(getattr(args, "output_encoding", None)))
     result: dict = {}
     exit_code = E.Exit.OK
     error = None
+    log = None
     try:
         cfg = Config.load()
-        if args.command != "doctor":  # doctor は確かめるだけで、変えない
+        if args.command != "doctor":  # doctor は確かめるだけで、何も作らない・変えない
             from ..security.acl import ensure_private_dir
             ensure_private_dir(cfg.paths.root)  # ログや run を書く前に、本人と SYSTEM だけの権限にする（spec-security 5.4）
         if not args.json and getattr(args, "output_encoding", None) is None and cfg.get("io.output_encoding"):
             out.encoding = cfg.get("io.output_encoding")
-        log = Log(cfg.paths, run_id)
+        log = Log(cfg.paths, run_id) if args.command != "doctor" else (lambda *a, **k: None)
         log("start", command=args.command)
         if args.command == "ask":
             from .ask import cleanup_run_dir, run_ask
@@ -95,7 +106,12 @@ def main(argv: list[str] | None = None) -> int:
                 exit_code = E.Exit.ERROR
     except E.LlmcError as e:
         exit_code, error = e.exit, e.to_json()
+        result = dict(e.detail.get("partial") or {})  # 取り消したときの途中までの回答
         console.err(f"llmc: {e.message}")
+        if log:
+            log("end", code=e.code, stage=e.stage)
+    except BrokenPipeError:  # 出力の先（| more など）が先に閉じた
+        return int(E.Exit.OK)
     except KeyboardInterrupt:
         exit_code, error = E.Exit.CANCELLED, {"code": "Cancelled", "message": "取り消しました"}
         console.err("llmc: 取り消しました")

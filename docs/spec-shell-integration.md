@@ -96,6 +96,8 @@
 ```
 
 - `error` は、失敗のとき `{"code": "LoginRequired", "message": "...", "stage": "send"}`
+- Ctrl+C で取り消したときは、`status: cancelled` に、途中までの回答（`answer`、`complete: false`）を入れる
+- エラーで終わったときも、それまでの警告を `warnings` に残す
 - コマンドごとに足す項目: `convert` は spec-convert 10.2、`loop` は `rounds`・`best`・`stop_reason`、`ask -o` は `written`（書いたファイルの一覧）
 - 会話の URL は、組織のテナントの情報を含みうるが、利用者のものなので出す。ログ（spec-runtime 7 章）には書かない
 
@@ -116,8 +118,9 @@ llmc ask -i notes.md -o notes.csv "表を CSV に"    # -o があれば convert 
 | `--run <コマンド>` | コマンドを実行し、その stdout と stderr を入力にする。シェルを通さず、引数は Windows の規則で分ける（シェルの機能が要るときは `--run-shell`）。実行器は spec-loop 7 章 |
 | `--new` / `--continue` | 新しい会話（既定）／直前の会話（`state\` に記録した URL）に続ける |
 | `--site <ID>` | サイト（既定は `config.yaml` の `default_site`。`security.allowed_sites` の中だけ） |
-| `--extract code` | 回答のコードブロックだけを出す（FR-UC2-08。複数あれば区切りの行 `----` でつなぐ） |
-| `--unmask` | 伏せ字を戻して出す（spec-security 4.6） |
+| `--extract code` | 回答のコードブロックだけを出す（FR-UC2-08。コピーの HTML の `<pre>` から。複数あれば区切りの行 `----` でつなぐ。1 つも無ければ `EXIT_PROTOCOL_ERROR`） |
+| `--unmask` | 伏せ字を戻して出す（spec-security 4.6。要求の文と入力のファイルが出どころのものだけ。`--run` の出力のものは戻さない） |
+| `--no-stdin` | stdin を読まない（閉じないパイプから起動する場合。IDE やほかのプログラムから呼ぶとき） |
 | 共通 | `--json`、`--non-interactive`、`--dry-run`、`--wait-busy <秒>`、`--timeout <秒>`、`--output-encoding`、`--input-encoding`、`-v`（詳しいログを stderr に） |
 
 - 送る本文の形: 要求の文、次に入力を 1 つずつ区切って入れる。入力の区切りは spec-file-protocol 5 章の `LLMC-CTX`（パスは llmc が付けた名前 `input1.txt`・`stdin.txt`・`run.txt`。spec-convert 4.1 と同じ理由）。書式の規則（spec-agent）は、`-o` が無ければ入れない（ふつうの回答を求めるため）
