@@ -331,3 +331,19 @@ v1 はデーモンを作らない（plan 前提 19）、RDP では使わない�
 - 比べるため（できれば）: `run --url $env:POC_URL --send --ctrlc signal` で、入力モードを変えない前の形でも Ctrl+C を試す。ドライバが落ちれば `page_error` が記録される
 - 記録の元は `out\poc8c\events.jsonl`。やり直すときはこのファイルを消す
 - 記録の元は `out\poc8\events.jsonl`。やり直すときは `stop` の後にこのフォルダを消す
+
+## PoC-9: TUI の部品（M4 の前。組織の PC で）
+
+M4 の対話のセッションで使う prompt_toolkit（入力欄）と Rich（表示）が、組織の PC の**古いコマンドプロンプトの窓**で使えるかを確かめる。Copilot にもブラウザにも接続しない。入力した文そのものは記録しない（一致したか・行数・文字数だけ）。
+
+```powershell
+cd C:\work\llmc\poc
+git pull
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt     # rich と prompt_toolkit が増えた
+.\.venv\Scripts\python.exe poc9_tui\tui_check.py                  # 画面の指示に従って順に答える（10 分ほど）
+```
+
+- **ふだん llmc を使うのと同じ窓**（スタートメニューのコマンドプロンプト）で実行する。PowerShell の窓から始めた場合も、同じ古い窓ならよい
+- 途中で 1 回、架空の 6 行の文をクリップボードに入れる（いまのクリップボードの中身は上書きされる）
+- Alt+Enter で窓が全画面に切り替わったら、もう一度 Alt+Enter で戻し、Ctrl+C でその項目を飛ばす（それも結果になる）
+- 一部だけやり直すときは `--step env|render|input|live`。記録は `out\poc9-report.md`（一部のときは `out\poc9-<step>-report.md`）。中身をチャットに貼る
