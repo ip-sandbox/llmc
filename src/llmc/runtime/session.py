@@ -88,10 +88,16 @@ def share(keys, rt) -> None:
 
 
 @contextmanager
-def scope(cfg: Config, command: str, log, wait_busy: float = 0):
-    """(keys, Runtime) を返す。対話のセッションの中なら、セッションのもの（ロックとブラウザ）をそのまま使う。"""
+def scope(cfg: Config, command: str, log, wait_busy: float = 0, ctrl_c_as_key: bool = True):
+    """(keys, Runtime) を返す。対話のセッションの中なら、セッションのもの（ロックとブラウザ）をそのまま使う。
+    ctrl_c_as_key=False: Ctrl+C をキーとして読まない（ブラウザを使わず、input() で確かめるコマンド。
+    ENABLE_PROCESSED_INPUT を外すと、Enter で行が終わらず input() が戻らない）。keys は None。"""
     if _shared is not None:
         yield _shared
+        return
+    if not ctrl_c_as_key:
+        with Runtime(cfg, command, log, wait_busy=wait_busy) as rt:
+            yield None, rt
         return
     from .keys import CtrlCAsKey
     with CtrlCAsKey() as keys, Runtime(cfg, command, log, wait_busy=wait_busy) as rt:

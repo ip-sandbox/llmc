@@ -6,6 +6,7 @@ import re
 import sys
 
 import pytest
+from pathlib import Path
 from rich.console import Console
 
 from llmc import errors as E
@@ -496,6 +497,7 @@ def test_undo_only_this_sessions_write(cfg, ws):
     sess.run()
     other, _, inp2, con2 = make(cfg, ws, [], lines=["/undo"])
     other.run_id = "20261129-999999-OTHER1"
+    other.write_ids = [other.run_id]
     other.run()
     assert "このセッションで戻せる書き出しはありません" in shown(con2)
     assert "+ 0" in (ws / "src" / "calc.py").read_text(encoding="utf-8")
@@ -566,3 +568,59 @@ def test_input_works_while_playwright_loop_is_running(ws):
             run(lambda: box.read("状態"), "\x03")
     finally:
         pw.stop()
+
+
+# ---------------------------------------------------------------- 組織の PC で見つかった問題（M4 の後）
+
+def test_undo_after_convert_in_session(cfg, ws, monkeypatch):
+    """セッションの中の /convert の書き込みも /undo で戻せる（前は「このセッションで戻せる書き出しはありません」）。"""
+    from llmc.cli import convert as CV
+    from llmc.protocol import writer
+
+    def fake_convert(args, cfg_, log, run_id, out):
+        t = ws / "out.json"
+        writer.apply([writer.Change("out.json", t, b"{}\n", orig=None, existed=False)], journal_dir=cfg_.paths.journal,
+                     run_dir=cfg_.paths.run_dir("convert", run_id), run_id=run_id, workspace=ws)
+        return {}
+    monkeypatch.setattr(CV, "run_convert", fake_convert)
+    sess, chat, inp, con = make(cfg, ws, [], lines=["/convert -i in.csv -o out.json JSON にして", "/undo"], keys=["y"])
+    sess.run()
+    assert "戻しました" in shown(con)
+    assert not (ws / "out.json").exists()
+
+
+def test_undo_command_does_not_take_ctrl_c_as_key(cfg, ws, monkeypatch):
+    """llmc undo は input() で確かめるので、Ctrl+C をキーとして読む設定にしない（Enter で行が終わらず固まった）。"""
+    from llmc.cli.convert import run_undo
+    from llmc.runtime import keys as K
+
+    class Boom:
+        def __init__(self):
+            raise AssertionError("CtrlCAsKey を使った")
+    monkeypatch.setattr(K, "CtrlCAsKey", Boom)
+    with pytest.raises(E.UsageError):       # 戻せる書き込みが無い、まで進めばよい
+        run_undo(type("A", (), {"non_interactive": True, "yes": True, "force": False, "wait_busy": 0})(), cfg,
+                 lambda *a, **k: None)
+
+
+def test_loop_in_session_asks_approval_with_tui(cfg, ws, monkeypatch, tmp_path):
+    import shutil
+
+    import yaml
+
+    from llmc.cli import loop as L
+    from llmc.loop import definition as D
+    example = Path(__file__).resolve().parents[1] / "examples" / "loop-tune-config"
+    lw = tmp_path / "loopws"
+    shutil.copytree(example, lw)
+    d = yaml.safe_load((lw / "loop.yaml").read_text(encoding="utf-8"))
+    d["run"]["commands"][0]["argv"][0] = sys.executable
+    (lw / "loop.yaml").write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
+    ran = []
+    monkeypatch.setattr(L, "run_loop", lambda args, *a, **k: ran.append(args.approve_exec) or {})
+    defpath = str(lw / "loop.yaml")
+    sess, chat, inp, con = make(cfg, ws, [], lines=[f'/loop run "{defpath}"', f'/loop run "{defpath}"'], keys=["n", "y"])
+    sess.run()
+    assert ran == [True]                    # 1 回目は承認しなかったので実行しない
+    assert D.is_approved(D.load(lw / "loop.yaml"), cfg)
+    assert "承認を記録しました" in shown(con)
