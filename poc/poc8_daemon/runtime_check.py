@@ -284,7 +284,7 @@ def run(a) -> int:
                     break
                 # 入力欄が 10 秒たっても出ず、サインインのボタンがあれば 1 回だけ押す（spec-auth の resumable。llmc も自動で押す）
                 if not clicked and i >= 20 and page.get_by_role("button", name=SIGNIN).count() > 0:
-                    page.get_by_role("button", name=SIGNIN).first.click(timeout=15000)
+                    page.get_by_role("button", name=SIGNIN).first.click(timeout=15000, force=True)
                     clicked = True
                     event("resume_clicked")
             except Exception:  # noqa: BLE001  遷移中は問い合わせが失敗する

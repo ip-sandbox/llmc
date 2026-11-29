@@ -62,12 +62,21 @@ def open_copilot(pw, variant: str = "msedge-headless", relogin_wait: float = 150
         if page.locator(INPUT).count() > 0:
             break
         page.wait_for_timeout(500)
-    if page.locator(INPUT).count() == 0:
+    page.wait_for_timeout(2000)  # サインインのボタンは入力欄より後に描かれることがある
+    signin_visible = False
+    try:  # 組織版は、入力欄があってもサインインのボタンが出ていることがある（利用者が毎回押していた。PoC-5）
+        b = page.get_by_role("button", name=SIGNIN)
+        signin_visible = any(b.nth(i).is_visible() for i in range(min(b.count(), 5)))
+    except Exception:  # noqa: BLE001
+        pass
+    if page.locator(INPUT).count() == 0 or signin_visible:
         # 組織版は「Sign in」を押さなくても SSO で自動的に進むことがあるので、ボタンが無ければ待つだけにする
         btn = page.get_by_role("button", name=SIGNIN)
         try:
-            if btn.count() > 0:
-                btn.first.click(timeout=15000)
+            vis = [btn.nth(i) for i in range(min(btn.count(), 5)) if btn.nth(i).is_visible()]
+            if vis or btn.count() > 0:
+                # 最小化したウィンドウでは「動きが止まった」と判定されずに click が時間切れになることがある（PoC-5）ので force で押す
+                (vis[0] if vis else btn.first).click(timeout=15000, force=True)
                 info["relogin"] = True
         except Exception:  # noqa: BLE001  遷移でボタンが消えた
             pass
@@ -76,7 +85,9 @@ def open_copilot(pw, variant: str = "msedge-headless", relogin_wait: float = 150
             # ページに問い合わせ、待つときは wait_for_timeout を使う
             try:
                 host = page.evaluate("location.hostname") or ""
-                if not host.startswith("login.") and page.locator(INPUT).count() > 0:
+                b = page.get_by_role("button", name=SIGNIN)
+                still = any(b.nth(i).is_visible() for i in range(min(b.count(), 5)))
+                if not host.startswith("login.") and page.locator(INPUT).count() > 0 and not still:
                     break
             except Exception:  # noqa: BLE001  遷移中は問い合わせが失敗する
                 pass

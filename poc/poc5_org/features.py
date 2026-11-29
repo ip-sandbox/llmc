@@ -151,19 +151,23 @@ MENU_JS = r"""() => {
   const items = Array.from(document.querySelectorAll('[role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option], button, [role=button]'))
     .filter(vis).filter(e => !e.closest('nav, aside, [role=navigation], [role=complementary], [data-testid=chatQuestion]'));
   const OK = /アップロード|このデバイス|デバイス|コンピューター|ファイル|画像|OneDrive|SharePoint|Upload|device|computer|File|Image|添付|Attach/i;
+  // 役割の無い要素の文字も見る（葉の要素だけ）
+  const leaves = Array.from(document.querySelectorAll('div, span, li, p')).filter(e => !e.children.length && vis(e))
+    .filter(e => !e.closest('nav, aside, [role=navigation], [role=complementary], [data-testid=chatQuestion], main [data-testid*=message i]'));
   return {items: items.length,
           labels: Array.from(new Set(items.map(label).filter(t => t.length <= 40 && OK.test(t)))).slice(0, 12),
+          text_labels: Array.from(new Set(leaves.map(label).filter(t => t.length <= 30 && /アップロード|Upload/i.test(t)))).slice(0, 6),
           file_inputs: document.querySelectorAll('input[type=file]').length};
 }"""
 
 
 def open_attach_menu(page) -> dict:
     """添付のボタン（「追加」など）を押してメニューを開き、項目を記録して閉じる。ファイルの選択の画面が開いたら、何も選ばずに閉じる。"""
-    btn = page.get_by_role("button", name=ATTACH_BTN).first
+    btn = attach_button(page)
     res = {}
     try:
         with page.expect_file_chooser(timeout=3000) as fc:
-            btn.click(timeout=5000)
+            btn.click(timeout=5000, force=True)
         res["chooser_on_button"] = True  # ボタンだけでファイルの選択になった
         fc.value  # 選ばずに捨てる
     except Exception:  # noqa: BLE001
@@ -177,7 +181,7 @@ def open_attach_menu(page) -> dict:
         if item is not None:
             try:
                 with page.expect_file_chooser(timeout=10000):
-                    item.click(timeout=5000)
+                    item.click(timeout=5000, force=True)
                 res["chooser_on_item"] = True
             except Exception as e:  # noqa: BLE001
                 res["chooser_on_item"] = False
@@ -217,7 +221,7 @@ def c_stop(a, rep):
             if t.get("text_len", 0) > 400 and s.page.locator(STOP_BTN).count() > 0:
                 res["len_at_stop"] = t["text_len"]
                 res["sec_at_stop"] = round(time.time() - t0, 1)
-                s.page.locator(STOP_BTN).first.click(timeout=5000)
+                s.page.locator(STOP_BTN).first.click(timeout=5000, force=True)
                 res["stop_found"] = True
                 break
             if t.get("text_len", 0) > 400 and not t.get("stop") and time.time() - t0 > 30:
@@ -283,6 +287,17 @@ def c_mask(a, rep):
 
 
 ATTACH_BTN = re.compile(r"添付|アップロード|ファイル|Attach|Upload|Add content|コンテンツの追加|^追加$|^\+$", re.I)
+ATTACH_SEL = "[data-testid=chat-input-attach-button]"  # 個人版の「追加」に付いていた印（組織版も同じ部品と見られる）
+
+
+def attach_button(page):
+    """添付のボタン。最小化したウィンドウでは、ボタンの動きが止まったと判定されずに click が時間切れになる（PoC-5）ので、
+    呼び出し側で force=True で押す。"""
+    page.wait_for_timeout(1500)  # 画面の描画が落ち着くのを待つ
+    loc = page.locator(ATTACH_SEL)
+    return loc.first if loc.count() > 0 else page.get_by_role("button", name=ATTACH_BTN).first
+
+
 # 押す項目の候補。上から順に探す（組織版は「画像とファイルのアップロード」、個人版は「ファイルのアップロード」。PoC-5）
 UPLOAD_ITEMS = [re.compile(r"アップロード|Upload", re.I), re.compile(r"このデバイス|デバイスから|コンピューター|this device|from device|computer", re.I),
                 re.compile(r"ファイル|File", re.I)]
@@ -294,16 +309,22 @@ def find_upload_item(page):
             item = page.get_by_role(role, name=rx)
             if item.count() > 0:
                 return item.first, role
+    # 役割の無い要素で作られたメニュー（個人版の「ファイルのアップロード」は role で見つからなかった）
+    for rx in UPLOAD_ITEMS[:1]:
+        item = page.get_by_text(rx)
+        for i in range(min(item.count(), 5)):
+            if item.nth(i).is_visible():
+                return item.nth(i), "text"
     return None, None
 
 
 def attach_by_chooser(page, path: Path) -> str:
     """input[type=file] が最初から無い場合: 添付のボタンを押し、出たメニューの「アップロード」を押して、
     ファイルの選択の画面（file chooser）を Playwright で受け取る。OS のダイアログは開かない。"""
-    btn = page.get_by_role("button", name=ATTACH_BTN).first
+    btn = attach_button(page)
     try:
         with page.expect_file_chooser(timeout=5000) as fc:
-            btn.click(timeout=5000)
+            btn.click(timeout=5000, force=True)
         fc.value.set_files(str(path))
         return "chooser(ボタン)"
     except Exception:  # noqa: BLE001  メニューが開いた
@@ -316,7 +337,7 @@ def attach_by_chooser(page, path: Path) -> str:
     item, role = find_upload_item(page)
     if item is not None:
         with page.expect_file_chooser(timeout=10000) as fc:
-            item.click(timeout=5000)
+            item.click(timeout=5000, force=True)
         fc.value.set_files(str(path))
         return f"chooser(メニューの {role})"
     raise RuntimeError("添付の入口が見つからない（probe の結果のボタンの名前を確かめる）")
