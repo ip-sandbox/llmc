@@ -240,6 +240,7 @@ class MaskTable:
     def __init__(self):
         self.by_value: dict[str, Entry] = {}
         self.by_token: dict[str, Entry] = {}
+        self.start = 0   # 振る番号の始まり（/resume で、前の会話の伏せ字と重ならないように。spec-tui 6.1）
 
     def __len__(self) -> int:
         return len(self.by_value)
@@ -247,7 +248,7 @@ class MaskTable:
     def get_or_add(self, value: str, rule: str, source: str) -> Entry:
         e = self.by_value.get(value)
         if e is None:
-            e = Entry(token=token(len(self.by_value) + 1), value=value, rule=rule)
+            e = Entry(token=token(self.start + len(self.by_value) + 1), value=value, rule=rule)
             self.by_value[value] = e
             self.by_token[e.token] = e
         e.sources.add(source)

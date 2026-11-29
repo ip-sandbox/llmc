@@ -115,15 +115,20 @@ class BrowserChat:
                           cancelled=res.cancelled, seconds=res.seconds, method=res.extract_method, warnings=res.warnings)
 
 
-def split_mentions(text: str) -> tuple[str, list[str]]:
-    """`@パス` を取り出す。要求の文には、@ を外したパスを残す（「見て src/a.py」と読めるように）。"""
+def split_mentions(text: str, is_file=lambda p: True) -> tuple[str, list[str], list[str]]:
+    """`@パス` を取り出す。要求の文には、@ を外したパスを残す（「見て src/a.py」と読めるように）。
+    is_file(パス) が偽のもの（`@property` など）は、ファイルとして扱わずに文のまま残す。(文, ファイル, 残したもの)"""
     paths: list[str] = []
+    kept: list[str] = []
 
     def rep(m):
         p = m.group(1) or m.group(2)
+        if not is_file(p):
+            kept.append(m.group(0))
+            return m.group(0)
         paths.append(p)
         return p
-    return MENTION_RE.sub(rep, text), paths
+    return MENTION_RE.sub(rep, text), paths, kept
 
 
 def split_args(s: str) -> list[str]:
@@ -257,6 +262,17 @@ class Session:
 
     # ------------------------------------------------------------ 入力のファイル（6.1）
 
+    def _mention_is_file(self, given: str) -> bool:
+        """`@` の後ろが作業フォルダの中にある（ものらしい）か。`@property` や `@types/node` を文のまま送るため。
+        秘密の置き場所らしいファイルなどは真にして、load_file で理由を示して断る。"""
+        rel = norm_path(given)
+        if check_path(rel):
+            return "/" in rel or "\\" in given or ".." in rel   # ../x などは、断る理由を示す
+        try:
+            return (self.ws / rel).exists()
+        except OSError:
+            return False
+
     def load_file(self, given: str) -> Attach:
         rel = norm_path(given)
         why = check_path(rel)
@@ -270,6 +286,9 @@ class Session:
             raise E.UsageError(f"{given}: {e}") from None
         if not p.is_file():
             raise E.UsageError(f"{given} が見つかりません")
+        root = self.cfg.paths.root.resolve()
+        if root == p.resolve() or root in p.resolve().parents:
+            raise E.NotAllowed(f"{given} は llmc のデータの中のファイルなので送りません")
         try:
             raw = p.read_bytes()
         except OSError as e:
@@ -315,7 +334,9 @@ class Session:
 
     def turn(self, text: str, extra: list[Attach] | None = None, denied: list | None = None, depth: int = 0,
              note: str = "") -> None:
-        request, mentions = split_mentions(text)
+        request, mentions, kept = split_mentions(text, self._mention_is_file)
+        for k in kept:
+            self.view.info(f"{k} はファイルとして見つからないので、文のまま送ります")
         attaches = [self.load_file(m) for m in mentions] + list(extra or []) + self.pending
         if not request.strip():
             raise E.UsageError("要求の文がありません（ファイルだけでなく、頼みたいことも書いてください）")
@@ -522,6 +543,10 @@ class Session:
                 continue
             try:
                 a = self.load_file(rel)
+            except E.NotAllowed:     # llmc のデータの中など
+                denied.append((q.path, "not_allowed"))
+                rows.append(f"✗ {q.path}  送らないファイルなので断ります")
+                continue
             except E.LlmcError:
                 denied.append((q.path, "not_found"))
                 rows.append(f"✗ {q.path}  見つからないか、読めません")
@@ -612,6 +637,7 @@ class Session:
         if c.site != self.site:
             raise E.UsageError(f"この会話は別のサイト（{c.site}）のものです")
         self._reset_conversation()
+        self._fresh_masks(c)
         self.conv = c
         self.reopen_url = c.url
         self.rules_on = any(t.get("files") for t in c.turns)
@@ -622,6 +648,19 @@ class Session:
             self.view.markdown(t.get("answer") or "")
         if self.rules_on:
             self.view.info("ファイルを書き換えてもらうときは、@ でファイルを付け直してください")
+
+    def _fresh_masks(self, c: H.Conversation) -> None:
+        """履歴の会話の AI は、前のセッションの伏せ字の番号を覚えている。同じ番号に別の値を振らないよう、
+        新しい対応表を、履歴とこれまでの対応表のどちらにも出てこない番号から始める。"""
+        nums = [int(m.group(1)) for t in c.turns for k in ("sent", "answer", "request")
+                for m in M.TOKEN_RE.finditer(t.get(k) or "")]
+        nums += [int(M.TOKEN_RE.fullmatch(t).group(1)) for t in self.masker.table.by_token]
+        old = self.masker.table
+        if len(old):   # これまでの対応表は別の名前で残す（masks.json は新しい表で書き直すため）
+            old.save(self.run_dir / f"masks-{self.turn_no:03d}.json")
+        table = M.MaskTable()
+        table.start = max(nums, default=0)
+        self.masker = M.Masker(self.masker.rules, table)
 
     def c_run(self, rest: str) -> None:
         shell = rest.startswith("!")
@@ -651,8 +690,8 @@ class Session:
     def c_undo(self, rest: str) -> None:
         from ..cli.convert import run_undo
         j = writer.last_done(self.cfg.paths.journal)
-        if j is None:
-            raise E.UsageError("戻せる書き込みがありません")
+        if j is None or not str(j.run_id).startswith(self.run_id):   # このセッションの書き出しだけ（4 章）
+            raise E.UsageError("このセッションで戻せる書き出しはありません（前の書き込みは llmc undo で戻せます）")
         self.view.heading("戻す書き出し: " + ", ".join(i["rel"] for i in j.items))
         if self.inp.choose("戻しますか？", [("y", "はい"), ("n", "いいえ")]) != "y":
             self.view.info("戻しませんでした")
@@ -666,12 +705,12 @@ class Session:
 
     def c_login(self, rest: str) -> None:
         from ..cli.login import run_login
-        run_login(SimpleNamespace(site=self.site, wait_busy=0), self.cfg, self.log)
-        if self.rt is not None:
-            self.rt.minimize()
-        if self.chat is None and self.rt is not None and self.rt.driver is not None:
-            self.chat = _Attached(self.rt.driver, self.sends, self.site, self.run_id)
-        self._page_moved()
+        try:
+            run_login(SimpleNamespace(site=self.site, wait_busy=0), self.cfg, self.log)
+        finally:   # 取り消し・失敗でも、ページはサイトの先頭に移っている
+            if self.rt is not None:
+                self.rt.minimize()
+            self._after_subcommand()
 
     def c_browser(self, rest: str) -> None:
         if rest != "close":

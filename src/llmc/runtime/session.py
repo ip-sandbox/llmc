@@ -31,6 +31,8 @@ class Runtime:
     def browser(self, site: str, minimize: bool = True) -> Driver:
         """ブラウザは送信が要るときにはじめて開く（spec-runtime 2.1）。"""
         if self.driver is not None:
+            if self.site != site:   # 対話のセッションで共有するとき、別のサイトに送らない
+                raise UsageError(f"ブラウザは {self.site} を開いています。{site} は、このセッションの中では使えません")
             return self.driver
         prof = load_profile(site, self.paths)
         if prof.get("automation") != "auto":

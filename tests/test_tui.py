@@ -373,8 +373,8 @@ def test_browser_crash_reopens(cfg, ws):
 # ---------------------------------------------------------------- 部品
 
 def test_split_mentions_and_args():
-    t, ps = S.split_mentions('見て @src/a.py と @"my file.txt" を。mail@example.com は別')
-    assert ps == ["src/a.py", "my file.txt"]
+    t, ps, kept = S.split_mentions('見て @src/a.py と @"my file.txt" を。mail@example.com は別')
+    assert ps == ["src/a.py", "my file.txt"] and kept == []
     assert t == "見て src/a.py と my file.txt を。mail@example.com は別"
     assert S.split_args('run "C:\\work\\loop.yaml" --dry-run') == ["run", "C:\\work\\loop.yaml", "--dry-run"]
 
@@ -442,3 +442,100 @@ def test_choose_and_progress_render(ws):
     con.print(pg._render())
     out = shown(con)
     assert "生成中 3 秒" in out and "行 49" in out and "行 40" not in out   # 末尾の（高さ − 6）行だけ
+
+
+# ---------------------------------------------------------------- レビューの指摘（M4）
+
+def test_at_word_that_is_not_a_file_is_sent_as_text(cfg, ws):
+    sess, chat, inp, con = make(cfg, ws, [text_answer("違いは…")], lines=["@property と @types/node の違いは？"])
+    sess.run()
+    assert "@property と @types/node の違いは？" in chat.prompts[0]
+    assert "回答の書式" not in chat.prompts[0]
+    assert "文のまま送ります" in shown(con)
+
+
+def test_control_chars_are_not_sent_to_terminal(cfg, ws):
+    sess, chat, inp, con = make(cfg, ws, [text_answer("色\x1b[2J消す\x1b]52;c;eA==\x07")], lines=["一"])
+    sess.run()
+    out = shown(con)
+    assert "\x1b" not in out and "\x07" not in out
+    assert "⟦U+001B⟧" in out
+
+
+def test_diff_title_is_not_markup(cfg, ws):
+    def step(prompt):
+        t = tid_of(prompt)
+        return proposal(t, {"app/[id]/page.tsx": ("new", "x"), "a/[/x].py": ("new", "y")})
+    sess, chat, inp, con = make(cfg, ws, [step], lines=["作って @src/calc.py"], keys=["y"])
+    sess.run()
+    out = shown(con)
+    assert "app/[id]/page.tsx" in out and "2 ファイルを書きました" in out
+
+
+def test_llmc_data_inside_workspace_is_not_read(tmp_path):
+    ws = tmp_path / "home"
+    cfg = Config.load(Paths(ws / "AppData" / "llmc"))
+    (ws / "AppData" / "llmc" / "history").mkdir(parents=True)
+    (ws / "AppData" / "llmc" / "history" / "x.json").write_text("{}", encoding="utf-8")
+    (ws / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    def ask_read(prompt):
+        t = tid_of(prompt)
+        p = "AppData/llmc/history/x.json"
+        return [Segment("code", f'LLMC-PLAN id={t} read="{p}"\nLLMC-READ id={t} path="{p}"'),
+                Segment("code", f"LLMC-DONE v=1 id={t}")]
+    sess, chat, inp, con = make(cfg, ws, [ask_read], lines=["見て @a.py", "見て @AppData/llmc/history/x.json"])
+    sess.run()
+    out = shown(con)
+    assert len(chat.prompts) == 1 and "送らないファイルなので断ります" in out
+    assert "llmc のデータの中のファイル" in out
+
+
+def test_undo_only_this_sessions_write(cfg, ws):
+    sess, chat, inp, con = make(cfg, ws, [edit_calc], lines=["直して @src/calc.py"], keys=["y"])
+    sess.run()
+    other, _, inp2, con2 = make(cfg, ws, [], lines=["/undo"])
+    other.run_id = "20261129-999999-OTHER1"
+    other.run()
+    assert "このセッションで戻せる書き出しはありません" in shown(con2)
+    assert "+ 0" in (ws / "src" / "calc.py").read_text(encoding="utf-8")
+
+
+def test_resume_does_not_reuse_old_mask_numbers(cfg, ws):
+    c = H.Conversation.new(cfg.paths.history, "copilot-m365")
+    c.add("前の要求 @@LLMC-MASK-0001@@", "送った @@LLMC-MASK-0001@@ @@LLMC-MASK-0002@@", "答え", [], URL)
+    (ws / "conf.ini").write_text('password = "kakuu-new-value-7"\n', encoding="utf-8")
+    seen = []
+
+    def step(prompt):
+        seen.extend(re.findall(r"@@LLMC-MASK-(\d+)@@", prompt))
+        return [Segment("text", "ok")]
+    sess, chat, inp, con = make(cfg, ws, [step], lines=["/resume 1", "見て @conf.ini"])
+    sess.run()
+    assert seen and all(int(n) > 2 for n in seen)
+
+
+def test_login_failure_still_reopens_conversation(cfg, ws, monkeypatch):
+    from llmc.cli import login as LG
+
+    def fail(*a, **k):
+        raise E.Cancelled("ログインの待ちをやめました")
+    monkeypatch.setattr(LG, "run_login", fail)
+    sess, chat, inp, con = make(cfg, ws, [text_answer("一"), text_answer("二")], lines=["一", "/login", "二"])
+    sess.run()
+    assert chat.opened == [URL]
+
+
+def test_runtime_refuses_other_site_when_shared(cfg):
+    from llmc.runtime.session import Runtime
+    rt = Runtime(cfg, "session", lambda *a, **k: None)
+    rt.driver, rt.site = object(), "copilot-m365"
+    with pytest.raises(E.UsageError):
+        rt.browser("copilot-consumer")
+    assert rt.browser("copilot-m365") is rt.driver
+
+
+def test_chat_rules_do_not_offer_read_ranges():
+    from llmc.protocol import rules
+    t = rules.text("chat", long=True)
+    assert "LLMC-READ" in t and "grep=" not in t and "head=N" not in t

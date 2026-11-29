@@ -26,6 +26,20 @@ STYLE = Style.from_dict({"hint": "#888888", "status": "#888888 reverse", "frame.
                          "choice": "bold"})
 
 
+def flush_typeahead() -> None:
+    """待ちの間に打たれたキーを捨てる。生成中や取り出しの間に打った y が、書き出しの確認の答えにならないように。"""
+    import sys
+    if not sys.stdin.isatty():
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.GetStdHandle(-10)
+        k32.FlushConsoleInputBuffer(h)
+    except Exception:  # noqa: BLE001  コンソールでなければ何もしない
+        pass
+
+
 def scan_files(root: Path, secret_allow: list | None = None, limit: int = MAX_FILES) -> list[str]:
     """補完に出すファイル（作業フォルダからの相対パス、/ 区切り）。大きなフォルダと秘密の置き場所らしいものは出さない。"""
     out: list[str] = []
@@ -93,6 +107,7 @@ class InputBox:
 
     def read(self, status: str, default: str = "") -> str:
         """1 回読む。Ctrl+C は KeyboardInterrupt（入力欄が空のとき）、Ctrl+D は EOFError。"""
+        flush_typeahead()   # 先に打っておく入力は受けない（spec-tui 1.1）
         ta = TextArea(text=default, multiline=True, wrap_lines=True, completer=self.completer, complete_while_typing=True,
                       history=self.history, prompt="› ", height=Dimension(min=1, max=10), dont_extend_height=True,
                       get_line_prefix=lambda lineno, wrap: "  " if (lineno > 0 or wrap > 0) else "")
@@ -150,6 +165,7 @@ class InputBox:
 
     def choose(self, message: str, choices: list[tuple[str, str]], default: str = "n") -> str:
         """1 つのキーで選ばせる（書き出しの確認など）。Ctrl+C と Esc は default。"""
+        flush_typeahead()
         kb = KeyBindings()
         for key, _label in choices:
             kb.add(key)(lambda e, k=key: e.app.exit(result=k))
@@ -165,6 +181,7 @@ class InputBox:
 
     def line(self, message: str) -> str:
         """1 行だけ読む（/resume の番号など）。Ctrl+C は空。"""
+        flush_typeahead()
         kb = KeyBindings()
         ta = TextArea(multiline=False, prompt=message)
 
