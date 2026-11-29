@@ -21,6 +21,12 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("-v", "--verbose", action="store_true")
 
 
+def _convert_opts(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--force", action="store_true", help="既存の出力を上書きする")
+    p.add_argument("--encoding", choices=["utf-8", "utf-8-sig", "cp932"], help="出力の文字コード")
+    p.add_argument("--newline", choices=["lf", "crlf"], help="出力の改行")
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="llmc", description="Microsoft 365 Copilot Chat をターミナルから使う")
     ap.add_argument("--version", action="version", version=f"llmc {__version__}")
@@ -38,7 +44,24 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--timeout", type=float, metavar="秒", help="回答の待ちの上限")
     a.add_argument("--ignore-rate-limit", action="store_true", help="利用の上限の記録を無視して送る")
     a.add_argument("--no-stdin", action="store_true", help="stdin を読まない（閉じないパイプから起動するとき）")
+    a.add_argument("-o", "--output", metavar="パス", help="回答をファイルに書く（llmc convert と同じ処理。方式 A）")
+    _convert_opts(a)
     _common(a)
+
+    c = sub.add_parser("convert", help="ファイルを変換・生成する（M2: 方式 A。テキストの出力）")
+    c.add_argument("request", nargs="?", help="要求の文")
+    c.add_argument("-i", "--input", action="append", metavar="パス", help="入力のファイル（複数可）")
+    c.add_argument("-o", "--output", required=True, metavar="パス", help="出力のファイル（1 つ）")
+    c.add_argument("--method", default="auto", choices=["auto", "text", "script", "download"], help="方式（M2 は text だけ）")
+    c.add_argument("--dry-run", action="store_true", help="送る本文を示し、送らない")
+    c.add_argument("--timeout", type=float, metavar="秒")
+    c.add_argument("--ignore-rate-limit", action="store_true")
+    _convert_opts(c)
+    _common(c)
+
+    u = sub.add_parser("undo", help="直前の書き込みを元に戻す")
+    u.add_argument("--force", action="store_true", help="書いた後に変わったファイルも戻す")
+    _common(u)
 
     lg = sub.add_parser("login", help="Edge の画面でログインし直す")
     _common(lg)
@@ -90,12 +113,24 @@ def main(argv: list[str] | None = None) -> int:
             out.encoding = cfg.get("io.output_encoding")
         log = Log(cfg.paths, run_id) if args.command != "doctor" else (lambda *a, **k: None)
         log("start", command=args.command)
-        if args.command == "ask":
+        if args.command == "ask" and getattr(args, "output", None):
+            from .convert import run_convert
+            if getattr(args, "run", None) or getattr(args, "extract", None):
+                raise E.UsageError("-o と --run・--extract は同時に使えません")
+            args.method = "text"
+            result = run_convert(args, cfg, log, run_id, out)
+        elif args.command == "ask":
             from .ask import cleanup_run_dir, run_ask
             try:
                 result = run_ask(args, cfg, log, run_id, out)
             finally:
                 cleanup_run_dir(cfg, run_id)
+        elif args.command == "convert":
+            from .convert import run_convert
+            result = run_convert(args, cfg, log, run_id, out)
+        elif args.command == "undo":
+            from .convert import run_undo
+            result = run_undo(args, cfg, log)
         elif args.command == "login":
             from .login import run_login
             result = run_login(args, cfg, log)

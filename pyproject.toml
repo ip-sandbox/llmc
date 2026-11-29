@@ -23,7 +23,7 @@ llmc = "llmc.cli.main:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-llmc = ["sites/*.yaml"]
+llmc = ["sites/*.yaml", "protocol/rules/v1/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

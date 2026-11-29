@@ -52,10 +52,19 @@ document.getElementById('send').onclick = () => {
     if (mode === 'langfence') {   // 言語名つきのフェンス: 画面（DOM）には <pre> があるが、コピーの HTML は崩れる（PoC-3）
       ans.innerHTML = '<p>架空の回答です。</p><div class="code"><span>python</span><pre><code>print(1)\nprint(2)</code></pre></div><p>以上。</p>';
     }
+    let llmcHtml = null;
+    if (mode === 'llmc') {   // 書式 llmc/1 で答える（質問のターン ID を読み取る）。中身は架空
+      const id = (text.match(/このターンの ID: ([A-Z0-9]{6})/) || [])[1] || 'XXXXXX';
+      const pre = (s) => '<pre><code>' + s.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</code></pre>';
+      llmcHtml = pre(`LLMC-PLAN id=${id} write="output.json"`)
+        + pre(`LLMC-FILE id=${id} path="output.json" base=new\n{"name": "架空", "token": "@@LLMC-MASK-0001@@"}\n\nLLMC-END id=${id} path="output.json"`)
+        + '<p>架空の変換です。</p>' + pre(`LLMC-DONE v=1 id=${id}`);
+      ans.innerHTML = llmcHtml;
+    }
     if (mode === 'nocopy') return;
     const c = document.createElement('button'); c.setAttribute('aria-label', '応答のコピー');
     c.onclick = async () => {
-      const html = mode === 'langfence'
+      const html = llmcHtml ? llmcHtml : mode === 'langfence'
         ? '<p>架空の回答です。</p><p></p><div><span>print(1)</span></div><div><span>print(2)</span></div><p></p><p>以上。</p>'
         : '<p>架空の回答です。</p><pre><code>print(1)</code></pre><p>以上。</p>';
       await navigator.clipboard.write([new ClipboardItem({

@@ -93,6 +93,11 @@ ModeMismatch = _site("ModeMismatch", "サイトのモードが設定と違う")
 ProfileInUse = _site("ProfileInUse", "プロファイルを残った Edge が使っている")
 InputBusy = _site("InputBusy", "入力欄に利用者の入力がある（spec-runtime 4.3）")
 NoCodeBlock = _err("NoCodeBlock", Exit.PROTOCOL_ERROR, "--extract code で、回答にコードブロックが無い")
+Exists = _err("Exists", Exit.EXISTS, "出力が既にある（E_EXISTS）")
+ConvertFailed = _err("ConvertFailed", Exit.CONVERT_FAILED, "変換の作り直しを使い切った")
+ProtocolError = _err("ProtocolError", Exit.PROTOCOL_ERROR, "回答の書式の誤りが直らなかった")
+TooLarge = _err("TooLarge", Exit.TOO_LARGE, "出力の上限を超えた（E_TOO_LARGE）")
+WriteError = _err("WriteError", Exit.ERROR, "書き込みに失敗した（すべて元に戻した）")
 
 
 # 警告（ログと --json の warnings に入れる。止めない）
