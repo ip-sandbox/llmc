@@ -85,6 +85,16 @@ def build_parser() -> argparse.ArgumentParser:
     la.add_argument("--yes", action="store_true", help="確かめずに承認する（非対話のとき）")
     _common(la)
 
+    rs = sub.add_parser("runs", help="実行の記録（run ディレクトリ）を扱う")
+    rsub = rs.add_subparsers(dest="runs_command", required=True)
+    rp = rsub.add_parser("prune", help="保存の期間を過ぎた run ディレクトリ（と、設定していれば会話の履歴）を消す")
+    rp.add_argument("--days", type=int, metavar="日", help="この日数より前の run を消す（既定は config.yaml の retention.runs_days）")
+    rp.add_argument("--history-days", type=int, metavar="日",
+                    help="この日数より前に最後に使った会話の履歴を消す（既定は retention.history_days。未設定なら消さない）")
+    rp.add_argument("--dry-run", action="store_true", help="消すものを示すだけで、消さない")
+    rp.add_argument("--yes", action="store_true", help="確かめずに消す（非対話のとき）")
+    _common(rp)
+
     lg = sub.add_parser("login", help="Edge の画面でログインし直す")
     _common(lg)
 
@@ -161,6 +171,9 @@ def main(argv: list[str] | None = None) -> int:
                 result = L.run_validate(args, cfg)
             else:
                 result = L.run_approve(args, cfg)
+        elif args.command == "runs":
+            from .runs import run_prune
+            result = run_prune(args, cfg, log)
         elif args.command == "login":
             from .login import run_login
             result = run_login(args, cfg, log)

@@ -91,6 +91,27 @@ llmc のデータ（設定の `config.yaml`、ブラウザのプロファイル�
 - OneDrive の同期の中、作業リポジトリの中、ネットワーク上の場所（`\\server\share`）には置かないでください。相対パスとネットワーク上の場所は、誤りとして止めます
 - 元に戻すときは、`[Environment]::SetEnvironmentVariable("LLMC_HOME", $null, "User")`
 
+### 古い記録を消す（`llmc runs prune`）
+
+`runs\` には、送った本文と回答、書き込む前のファイルの写しなどが平文で残ります。保存の期間（既定 30 日）を過ぎたものを、次のコマンドで消します（自動では消しません）。
+
+```powershell
+.\.venv\Scripts\llmc.exe runs prune --dry-run     # 消すものを示すだけ
+.\.venv\Scripts\llmc.exe runs prune               # 一覧を示して確かめてから消す
+.\.venv\Scripts\llmc.exe runs prune --days 7      # その回だけ 7 日より前を消す
+```
+
+保存の期間は `config.yaml`（`%LOCALAPPDATA%\llmc\config.yaml`、`LLMC_HOME` を設定していればその中）で変えられます。
+
+```yaml
+retention:
+  runs_days: 30        # 30 日より前に始まった run を消す。null なら消さない
+  history_days: 90     # 対話の履歴を、最後に使ってから 90 日で消す。既定は null（消さない）
+```
+
+- 消した run の書き込みは、`llmc undo` で戻せなくなります（一覧にその旨を出します）
+- 定期的に消すなら、タスクスケジューラで `llmc.exe runs prune --non-interactive --yes` を動かします
+
 ## 安全について
 
 [docs/spec-security.md](docs/spec-security.md) の 10 章「残るリスク」を読んでください。特に、送った本文と回答はチャットの履歴に組織の保存期間で残ります。個人版の Copilot は、`%LOCALAPPDATA%\llmc\config.yaml` で許可しない限り使えません。

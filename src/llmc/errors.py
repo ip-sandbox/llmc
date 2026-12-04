@@ -98,6 +98,7 @@ ConvertFailed = _err("ConvertFailed", Exit.CONVERT_FAILED, "変換の作り直�
 ProtocolError = _err("ProtocolError", Exit.PROTOCOL_ERROR, "回答の書式の誤りが直らなかった")
 TooLarge = _err("TooLarge", Exit.TOO_LARGE, "出力の上限を超えた（E_TOO_LARGE）")
 WriteError = _err("WriteError", Exit.ERROR, "書き込みに失敗した（すべて元に戻した）")
+PruneFailed = _err("PruneFailed", Exit.ERROR, "llmc runs prune で一部を消せなかった（ほかのプログラムが開いている、など）")
 LoopStopped = _err("LoopStopped", Exit.LOOP_STOPPED, "ループが目標に届かずに止まった（stop_reason に理由）")
 
 

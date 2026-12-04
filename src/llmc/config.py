@@ -23,6 +23,8 @@ DEFAULTS = {
     "io": {"output_encoding": None, "input_encoding": None},
     "auth": {"recheck_idle_min": 60},
     "runtime": {"prevent_sleep": False},
+    # 保存の期間（日）。null なら消さない。llmc runs prune が使う（spec-security 5.5）
+    "retention": {"runs_days": 30, "history_days": None},
 }
 # config.yaml からだけ変えられるキー（spec-security 5.2）
 SECURITY_KEYS = ("security", "convert.python")

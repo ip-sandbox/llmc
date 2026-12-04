@@ -381,7 +381,7 @@ stateDiagram-v2
 ```
 
 - 回答のコピーの HTML の原文は、既定では残さない（解析の結果だけ）。`--keep-raw` のときだけ `turns\NN\raw.html` に残す
-- 保存の期間は既定 30 日。`llmc runs prune` で消す。消す前に、最良の状態を戻すかどうかを確かめる
+- 保存の期間は既定 30 日（`retention.runs_days`）。`llmc runs prune` で消す（spec-security 5.5）。消すと、そのループの最良の状態への後からの戻し（10.2）と `llmc undo` はできなくなるので、消すものの一覧を示して確かめる
 
 ## 10. 最良の状態への戻しと再開
 
