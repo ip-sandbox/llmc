@@ -44,12 +44,25 @@ py -3.11 -m venv .venv
 
 - 何もしない時間が 120 分続くと、Edge を閉じて終わります（`config.yaml` の `runtime.daemon_idle_min`）
 - 最小化された Edge のウィンドウは閉じてもかまいません。次のコマンドで開き直します
-- コマンドごとに Edge を開いて閉じる前の形に戻すには、`llmc browser stop` の後に `config.yaml` に次を書きます
+- 常駐プロセスをジョブの外に出せない環境（タスクスケジューラの下など）では、そう表示します。その場合はコマンドが終わると Edge も閉じるので、下の `process` の形を勧めます
+
+#### 前の形（コマンドごとに Edge を開いて閉じる）を使う
+
+常駐させずに、そのコマンドの中で Edge を開き、終わりに閉じる形も選べます（`process`）。選び方は 3 つで、上ほど優先します。
+
+| 方法 | 例 | 向いている使い方 |
+|---|---|---|
+| 引数 `--browser` | `llmc ask --browser process "質問"`、`llmc --browser process`（対話のセッション） | その 1 回だけ |
+| 環境変数 `LLMC_BROWSER` | タスクスケジューラのタスクの「操作」で、`cmd /c "set LLMC_BROWSER=process&& C:\work\llmc\.venv\Scripts\llmc.exe ask ..."` | 特定のタスクやスクリプトだけ |
+| `config.yaml` | 下の YAML | いつも |
 
 ```yaml
 runtime:
   browser: process     # 既定は daemon
 ```
+
+- 常駐プロセスが動いている間は、`process` の形で Edge を開けません（同じプロファイルを使っているため）。先に `llmc browser stop` で止めてください。止めずに使うと、そう案内して止まります
+- いまどちらの形で、どれで決まったかは `llmc doctor` の「ブラウザの持ち方」に出ます
 
 ### ファイルを作る（M2）
 
@@ -69,7 +82,7 @@ runtime:
 引数なしで `llmc` を起動すると、ブラウザを開いたまま続けて対話できます（[docs/spec-tui.md](docs/spec-tui.md)）。ブラウザは最初の送信で開きます。
 
 ```powershell
-cd C:\workpp                  # 作業フォルダ（@ で付けられるファイルと、書き出せる範囲）
+cd C:\work\app                  # 作業フォルダ（@ で付けられるファイルと、書き出せる範囲）
 C:\work\llmc\.venv\Scripts\llmc.exe
 ```
 

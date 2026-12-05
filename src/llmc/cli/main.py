@@ -8,6 +8,7 @@ import sys
 from .. import __version__
 from .. import errors as E
 from ..io import console
+from ..config import BROWSER_MODES
 from ..paths import new_run_id
 
 
@@ -19,6 +20,9 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--input-encoding", help="stdin の文字コード（既定は自動）")
     p.add_argument("--site", help="サイト（既定は config.yaml の default_site）")
     p.add_argument("-v", "--verbose", action="store_true")
+    p.add_argument("--browser", choices=BROWSER_MODES, metavar="形",
+                   help="Edge の持ち方: daemon（常駐プロセス）か process（このコマンドで開いて閉じる）。"
+                        "既定は環境変数 LLMC_BROWSER、無ければ config.yaml の runtime.browser")
 
 
 def _convert_opts(p: argparse.ArgumentParser) -> None:
@@ -30,6 +34,9 @@ def _convert_opts(p: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="llmc", description="Microsoft 365 Copilot Chat をターミナルから使う")
     ap.add_argument("--version", action="version", version=f"llmc {__version__}")
+    # 引数なしの対話のセッション用（サブコマンドでは、各サブコマンドの --browser を使う）
+    ap.add_argument("--browser", dest="browser_top", choices=BROWSER_MODES, metavar="形",
+                    help="Edge の持ち方（daemon / process）。対話のセッション（引数なしの llmc）で使う")
     sub = ap.add_subparsers(dest="command")
 
     a = sub.add_parser("ask", help="1 回だけ質問する（stdin とファイルを入力にできる）")
@@ -145,6 +152,8 @@ def main(argv: list[str] | None = None) -> int:
     log = None
     try:
         cfg = Config.load()
+        import os
+        cfg.apply_browser_mode(getattr(args, "browser", None) or getattr(args, "browser_top", None), os.environ)
         if args.command != "doctor":  # doctor は確かめるだけで、何も作らない・変えない
             from ..security.acl import ensure_private_dir
             ensure_private_dir(cfg.paths.root)  # ログや run を書く前に、本人と SYSTEM だけの権限にする（spec-security 5.4）

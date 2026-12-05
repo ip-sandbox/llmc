@@ -32,7 +32,8 @@ def run_doctor(args, cfg, out) -> dict:
     mode = cfg.get("runtime.browser") or "daemon"
     checks.append(_check("ブラウザの持ち方", mode in ("daemon", "process"),
                          {"daemon": "常駐プロセスが Edge を持ち続ける（llmc browser status で状態を見られます）",
-                          "process": "コマンドごとに Edge を開いて閉じる"}.get(mode, f"知らない値: {mode}")))
+                          "process": "コマンドごとに Edge を開いて閉じる"}.get(mode, f"知らない値: {mode}")
+                         + f"。決めたもの: {cfg.get('runtime.browser_source') or 'config.yaml'}"))
     edge = [Path(os.environ.get(k, "")) / "Microsoft/Edge/Application/msedge.exe" for k in ("ProgramFiles(x86)", "ProgramFiles")]
     checks.append(_check("Edge", any(p.exists() for p in edge) or bool(shutil.which("msedge")), ""))
     if root.exists():

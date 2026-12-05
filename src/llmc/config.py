@@ -27,6 +27,7 @@ DEFAULTS = {
     # 保存の期間（日）。null なら消さない。llmc runs prune が使う（spec-security 5.5）
     "retention": {"runs_days": 30, "history_days": None},
 }
+BROWSER_MODES = ("daemon", "process")
 # config.yaml からだけ変えられるキー（spec-security 5.2）
 SECURITY_KEYS = ("security", "convert.python")
 # サイト別プロファイルの上書きで変えられない項目（spec-security 6 章）
@@ -78,6 +79,23 @@ class Config:
                 return default
             cur = cur[k]
         return cur
+
+    def apply_browser_mode(self, arg: str | None, env) -> tuple[str, str]:
+        """Edge の持ち方を決める（spec-runtime 12.7）。引数 --browser > 環境変数 LLMC_BROWSER > config.yaml > 既定 daemon。
+        決めた値を runtime.browser に、出どころを runtime.browser_source に入れる（Runtime・doctor・browser status が読む）。"""
+        if arg:
+            mode, source = arg, "引数 --browser"
+        else:
+            v = (env.get("LLMC_BROWSER") or "").strip().lower()
+            if v:
+                mode, source = v, "環境変数 LLMC_BROWSER"
+            else:
+                mode, source = (self.get("runtime.browser") or "daemon"), "config.yaml"
+        if mode not in BROWSER_MODES:
+            raise UsageError(f"{source} の値は daemon か process にしてください: {mode}")
+        rt = self.data.setdefault("runtime", {})
+        rt["browser"], rt["browser_source"] = mode, source
+        return mode, source
 
     def check_site_allowed(self, site: str) -> None:
         if site not in (self.get("security.allowed_sites") or []):

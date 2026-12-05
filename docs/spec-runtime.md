@@ -297,6 +297,10 @@ flowchart LR
 | Ctrl+C | クライアントが読んで `cancel` を送る | このプロセスが読む（5 章） |
 | `process` に変えるとき | 先に `llmc browser stop`。止めずにブラウザを開こうとすると、`UsageError` で案内する（常駐プロセスがプロファイルを使っているため） | — |
 
+- 選び方（上ほど優先）: (1) 引数 `--browser daemon|process`（すべてのサブコマンドと、引数なしの対話のセッション `llmc --browser process`）、(2) 環境変数 `LLMC_BROWSER`（タスクスケジューラのタスクやスクリプトだけで変えるため）、(3) `config.yaml` の `runtime.browser`、(4) 既定 `daemon`。ほかの値は `UsageError`
+- 決めた形と、どれで決まったかを `llmc doctor` に示す
+- `LLMC_BROWSER` は `LLMC_` で始まるので、ループのコマンドと変換のスクリプトには渡さない（spec-security 7.2）
+
 ### 12.8 実装の後に確かめること（組織の PC）
 
 | 項目 | 確かめ方 |

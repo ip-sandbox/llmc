@@ -121,7 +121,7 @@ llmc ask -i notes.md -o notes.csv "表を CSV に"    # -o があれば convert 
 | `--extract code` | 回答のコードブロックだけを出す（FR-UC2-08。コピーの HTML の `<pre>` から。複数あれば区切りの行 `----` でつなぐ。1 つも無ければ `EXIT_PROTOCOL_ERROR`） |
 | `--unmask` | 伏せ字を戻して出す（spec-security 4.6。要求の文と入力のファイルが出どころのものだけ。`--run` の出力のものは戻さない） |
 | `--no-stdin` | stdin を読まない（閉じないパイプから起動する場合。IDE やほかのプログラムから呼ぶとき） |
-| 共通 | `--json`、`--non-interactive`、`--dry-run`、`--wait-busy <秒>`、`--timeout <秒>`、`--output-encoding`、`--input-encoding`、`-v`（詳しいログを stderr に） |
+| 共通 | `--json`、`--non-interactive`、`--dry-run`、`--wait-busy <秒>`、`--timeout <秒>`、`--output-encoding`、`--input-encoding`、`--browser daemon\|process`（Edge の持ち方。環境変数 `LLMC_BROWSER` でも。spec-runtime 12.7）、`-v`（詳しいログを stderr に） |
 
 - 送る本文の形: 要求の文、次に入力を 1 つずつ区切って入れる。入力の区切りは spec-file-protocol 5 章の `LLMC-CTX`（パスは llmc が付けた名前 `input1.txt`・`stdin.txt`・`run.txt`。spec-convert 4.1 と同じ理由）。書式の規則（spec-agent）は、`-o` が無ければ入れない（ふつうの回答を求めるため）
 - マスキングは、要求の文と入力のすべてにかける（spec-security 4.1）
