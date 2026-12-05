@@ -15,6 +15,7 @@ _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _k32.CreateJobObjectW.restype = wintypes.HANDLE
 _k32.GetCurrentProcess.restype = wintypes.HANDLE
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0800   # 常駐プロセスを、明示したときだけジョブの外で起動できるようにする（spec-runtime 12.2）
 JobObjectExtendedLimitInformation = 9
 LOCK_OFFSET = 1_000_000  # 中身（表示用の情報）を読めるよう、ロックはファイルの先から離れた 1 バイトにかける
 
@@ -49,7 +50,8 @@ def join_own_job() -> tuple[bool, str]:
     if not job:
         return False, f"CreateJobObject {ctypes.get_last_error()}"
     info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    # ドライバと Edge は切り離しを頼まずに起動されるので、ジョブに入る（落ちれば一緒に終わる）
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK
     if not _k32.SetInformationJobObject(wintypes.HANDLE(job), JobObjectExtendedLimitInformation,
                                         ctypes.byref(info), ctypes.sizeof(info)):
         return False, f"SetInformationJobObject {ctypes.get_last_error()}"

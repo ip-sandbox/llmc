@@ -19,7 +19,7 @@ py -3.11 -m venv .venv
 ## 使い方（M1）
 
 ```powershell
-.\.venv\Scripts\llmc.exe login                                  # Edge の画面でログイン（終わると閉じる）
+.\.venv\Scripts\llmc.exe login                                  # Edge の画面でログイン（終わると最小化に戻す）
 .\.venv\Scripts\llmc.exe ask "PowerShell で今日の日付を出す方法"
 .\.venv\Scripts\llmc.exe ask -i .\script.py "このスクリプトを説明して"
 .\.venv\Scripts\llmc.exe ask --run "git diff --staged" "レビューして"
@@ -32,6 +32,24 @@ py -3.11 -m venv .venv
 - 回答を待っている間の Ctrl+C で、画面の停止ボタンを押して取り消します（終了コード 130）
 - パスワードやキーらしい値は、送る前に伏せ字（`@@LLMC-MASK-0001@@`）にします。何が伏せられるかは `--dry-run` で確かめられます
 - 終了コードの一覧は [docs/spec-shell-integration.md](docs/spec-shell-integration.md) の 4 章
+
+### Edge の常駐
+
+最初にブラウザが要るコマンドを実行すると、裏で常駐プロセスが起動し、Edge（最小化）を開いたまま持ち続けます。2 回目からのコマンドは、Edge の起動（約 20 秒）を待ちません（[docs/spec-runtime.md](docs/spec-runtime.md) 12 章）。
+
+```powershell
+.\.venv\Scripts\llmc.exe browser status    # 常駐プロセスが動いているか、Edge を開いているか
+.\.venv\Scripts\llmc.exe browser stop      # 常駐プロセスを止める（Edge も閉じる）
+```
+
+- 何もしない時間が 120 分続くと、Edge を閉じて終わります（`config.yaml` の `runtime.daemon_idle_min`）
+- 最小化された Edge のウィンドウは閉じてもかまいません。次のコマンドで開き直します
+- コマンドごとに Edge を開いて閉じる前の形に戻すには、`llmc browser stop` の後に `config.yaml` に次を書きます
+
+```yaml
+runtime:
+  browser: process     # 既定は daemon
+```
 
 ### ファイルを作る（M2）
 

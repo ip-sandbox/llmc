@@ -50,7 +50,7 @@
 | 番号 | 名前 | 意味（主なきっかけ） | `--json` の `status` |
 |---|---|---|---|
 | 0 | `EXIT_OK` | 成功。ループでは目標の達成（`success`）か、利用者が決めた最大ラウンド数で正常に終わった（`max_rounds`） | `ok` |
-| 1 | `EXIT_ERROR` | 想定していない内部のエラー（例外）。`llmc runs prune` で一部を消せなかった（`PruneFailed`。消せたものは `--json` の `removed` に入る） | `error` |
+| 1 | `EXIT_ERROR` | 想定していない内部のエラー（例外）。`llmc runs prune` で一部を消せなかった（`PruneFailed`。消せたものは `--json` の `removed` に入る）。常駐プロセスを起動できない・やり取りに失敗した（`DaemonError`。spec-runtime 12 章） | `error` |
 | 2 | `EXIT_USAGE` | 引数・設定・ループ定義の誤り（検証のエラー） | `usage` |
 | 3 | `EXIT_BUSY` | 別の llmc が動いている（spec-runtime 3 章。PoC-8 の rc=3 と同じ） | `busy` |
 | 10 | `EXIT_LOGIN_REQUIRED` | `LoginRequired`（spec-auth 6 章） | `login_required` |

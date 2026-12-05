@@ -191,7 +191,7 @@ class Session:
 
     def _browser_lost(self) -> None:
         if self.rt is not None:
-            self.rt.close()
+            self.rt.close_browser()
         self.chat = None
         self.need_new = False
         self.reopen_url = self.conv.url if self.conv is not None else None

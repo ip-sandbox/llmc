@@ -95,6 +95,13 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--yes", action="store_true", help="確かめずに消す（非対話のとき）")
     _common(rp)
 
+    br = sub.add_parser("browser", help="Edge を持ち続ける常駐プロセスを扱う")
+    bsub = br.add_subparsers(dest="browser_command", required=True)
+    bs = bsub.add_parser("status", help="常駐プロセスが動いているか、Edge を開いているかを示す")
+    _common(bs)
+    bp = bsub.add_parser("stop", help="常駐プロセスを止める（Edge も閉じる）")
+    _common(bp)
+
     lg = sub.add_parser("login", help="Edge の画面でログインし直す")
     _common(lg)
 
@@ -171,6 +178,9 @@ def main(argv: list[str] | None = None) -> int:
                 result = L.run_validate(args, cfg)
             else:
                 result = L.run_approve(args, cfg)
+        elif args.command == "browser":
+            from . import browser as B
+            result = B.run_status(args, cfg, log) if args.browser_command == "status" else B.run_stop(args, cfg, log)
         elif args.command == "runs":
             from .runs import run_prune
             result = run_prune(args, cfg, log)

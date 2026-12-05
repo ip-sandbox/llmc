@@ -292,6 +292,7 @@ run ディレクトリ（送った本文と回答、ワークスペースの写�
 
 ## 6. ブラウザとログイン
 
+- **常駐プロセスとの名前付きパイプ**（spec-runtime 12.6）: 権限は本人と SYSTEM だけ、ほかの PC からの接続を断る、同じ名前のパイプが既にあれば作らない、互いに相手のプロセスの利用者の SID を確かめる。持ち主が本人でないパイプには、クライアントは何も送らない
 - **リモートデバッグのポートを開かない**（NFR-08）。Playwright の `launch_persistent_context` は、ブラウザとの接続にパイプ（`--remote-debugging-pipe`）を使い、TCP のポートを開かない。llmc は `--remote-debugging-port` を引数に足さない。`llmc doctor` で、llmc が起動した Edge のコマンドラインにポートの指定が無いことを確かめる
 - **ブラウザの起動の引数は、llmc のコードの中で決める**。サイト別プロファイル（`sites\<site>.yaml` の上書きを含む）からは足せない。足せるのは、プロファイルで決まった項目（URL、セレクタ、上限など）だけ
 - **URL の上書きは、サイトごとにコードで決めたホストの中だけ**（組織版: `copilot.cloud.microsoft`・`m365.cloud.microsoft`・`microsoft365.com`、個人版: `copilot.microsoft.com`）。組織によって Copilot の URL が違うため上書きは許すが、組織版のプロファイルを個人版に向けて `security.allowed_sites` を回り込ませないため。`automation`（自動か人が送信するか）は上書きできない

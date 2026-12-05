@@ -17,6 +17,7 @@ def run_login(args, cfg, log) -> dict:
         drv.keys = keys
         try:
             drv.open(resume=True)
+            rt.minimize()
             console.err("ログインできています")
             return {"state": "logged_in", "site": site}
         except E.LoginRequired:
@@ -27,9 +28,10 @@ def run_login(args, cfg, log) -> dict:
         while time.time() - t0 < 600:
             if keys.pressed():
                 raise E.Cancelled("ログインの待ちをやめました")
-            if drv.state() == "logged_in" and not drv._signin_visible():
+            if drv.logged_in():
                 log("login_done", seconds=round(time.time() - t0))
+                rt.minimize()   # 常駐の形では、ウィンドウが残るので最小化に戻す
                 console.err("ログインできました")
                 return {"state": "logged_in", "site": site}
-            drv.page.wait_for_timeout(1000)
+            drv.pause(1000)
         raise E.LoginRequired("10 分でログインが終わりませんでした")

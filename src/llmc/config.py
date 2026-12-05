@@ -22,7 +22,8 @@ DEFAULTS = {
     "limits": {"sends_per_hour": None, "sends_per_day": None},
     "io": {"output_encoding": None, "input_encoding": None},
     "auth": {"recheck_idle_min": 60},
-    "runtime": {"prevent_sleep": False},
+    # browser: daemon（常駐プロセスが Edge を持ち続ける）/ process（コマンドごとに開いて閉じる）。spec-runtime 12 章
+    "runtime": {"prevent_sleep": False, "browser": "daemon", "daemon_idle_min": 120},
     # 保存の期間（日）。null なら消さない。llmc runs prune が使う（spec-security 5.5）
     "retention": {"runs_days": 30, "history_days": None},
 }

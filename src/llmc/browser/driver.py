@@ -241,6 +241,14 @@ class Driver:
             return "logged_in"
         return "unknown"
 
+    def logged_in(self) -> bool:
+        """使える状態か（llmc login の待ちで使う）。"""
+        return self.state() == "logged_in" and not self._signin_visible()
+
+    def pause(self, ms: int) -> None:
+        """待つ（同期 API では、待ちの間もイベントを処理させるため wait_for_timeout を使う。spec-runtime 5 章）。"""
+        self.page.wait_for_timeout(ms)
+
     @_guard("open")
     def open(self, resume: bool = True) -> dict:
         """サイトを開き、使える状態にする。資格情報の入力が出たら LoginRequired（何も入力しない）。"""
