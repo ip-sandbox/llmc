@@ -169,7 +169,9 @@ def test_cancel_is_forwarded(pair):
 
         def pressed(self):
             self.n += 1
-            return self.n > 5   # 少し待ってから Ctrl+C
+            # 少し待ってから Ctrl+C を 1 回。本物の CtrlCAsKey もキーを読んで捨てるので、1 回押せば 1 回だけ真になる
+            # （ずっと真を返すと 2 回目の Ctrl+C とみなされ、返事が遅れたときに接続を切ってしまう）
+            return self.n == 6
     rd = RemoteDriver(conn)
     rd.keys = Keys()
     t0 = time.time()
