@@ -26,6 +26,9 @@ PIPE_TYPE_BYTE = PIPE_READMODE_BYTE = PIPE_WAIT = 0
 PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
 GENERIC_READ, GENERIC_WRITE = 0x80000000, 0x40000000
 OPEN_EXISTING = 3
+# 相手（サーバ）にこちらの権限を使わせない（なりすましの段階を「識別」までにする）
+SECURITY_SQOS_PRESENT = 0x00100000
+SECURITY_IDENTIFICATION = 0x00010000
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 TOKEN_QUERY = 0x0008
 TokenUser = 1
@@ -227,7 +230,8 @@ def connect(name: str, busy_wait_s: float = 0) -> PipeChannel:
     """常駐プロセスにつなぎ、相手が本人のプロセスであることを確かめる。"""
     deadline = time.time() + busy_wait_s
     while True:
-        h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, None, OPEN_EXISTING, 0, None)
+        h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, None, OPEN_EXISTING,
+                        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, None)
         if h != INVALID and h:
             break
         code = ctypes.get_last_error()

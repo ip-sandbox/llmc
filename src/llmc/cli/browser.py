@@ -12,7 +12,7 @@ def run_status(args, cfg, log) -> dict:
     mode = cfg.get("runtime.browser") or "daemon"
     out = {"mode": mode, "running": False, "busy": False, "site": None, "pid": None}
     try:
-        conn = connect(cfg.paths, log, start=False, busy_wait_s=0)
+        conn = connect(cfg.paths, log, start=False, busy_wait_s=0, check_build=False)
     except winpipe.NotRunning:
         console.err("常駐プロセスは動いていません" + ("" if mode == "daemon" else "（runtime.browser: process）"))
         return out
@@ -23,7 +23,11 @@ def run_status(args, cfg, log) -> dict:
         info = conn.info
     finally:
         conn.close()
-    out.update(running=True, site=info.get("site"), pid=info.get("pid"))
+    from ..runtime.ipc import PROTO, build_id
+    stale = info.get("proto") != PROTO or info.get("build") != build_id()
+    out.update(running=True, site=info.get("site"), pid=info.get("pid"), stale=stale)
+    if stale:
+        console.err("常駐プロセスは、いまの llmc より古いコードで動いています（次のコマンドで入れ替えます）")
     console.err(f"常駐プロセスが動いています（PID {info.get('pid')}）。ブラウザ: "
                 + (f"{info['site']} を開いています" if info.get("site") else "閉じています")
                 + f"。何もしない時間が {cfg.get('runtime.daemon_idle_min') or 120} 分続くと終わります")
@@ -37,12 +41,10 @@ def run_stop(args, cfg, log) -> dict:
     from ..runtime.session import scope
     with scope(cfg, "browser", log, args.wait_busy or 0, ctrl_c_as_key=False):
         try:
-            conn = connect(cfg.paths, log, start=False, busy_wait_s=5)
+            conn = connect(cfg.paths, log, start=False, busy_wait_s=5, check_build=False)  # 古い版でも止められるように
         except winpipe.NotRunning:
             console.err("常駐プロセスは動いていません")
             return {"stopped": False}
-        except E.DaemonError:
-            raise
         try:
             conn.request("shutdown")
         finally:

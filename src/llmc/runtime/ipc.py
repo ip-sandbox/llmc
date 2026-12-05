@@ -33,7 +33,8 @@ class Channel(Protocol):
 
 
 def send_msg(ch: Channel, obj: dict) -> None:
-    data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    # ASCII で送る（画面の文字に対になっていないサロゲートがあっても、エンコードで落ちないため）
+    data = json.dumps(obj, ensure_ascii=True).encode("ascii")
     if len(data) > MAX_FRAME:
         raise E.DaemonError("常駐プロセスへのメッセージが大きすぎます")
     ch.write(len(data).to_bytes(4, "little") + data)

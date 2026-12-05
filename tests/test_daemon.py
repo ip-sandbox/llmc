@@ -62,11 +62,20 @@ class FakeDriver:
 
     def put(self, text):
         self.calls.append(("put", text))
+        if text == "SLOWPUT":          # 貼り付けは取り消しを見ない（本物の Driver と同じ）
+            time.sleep(0.6)
+        if text == "SURROGATE":
+            return "\ud800壊れた文字"
         return " "
 
     def send(self, tid, before_click=None):
+        if self.keys is not None and self.keys.pressed():
+            raise E.Cancelled("取り消しました（まだ送っていません）")
         self.calls.append(("send", tid))
         return {"by_id": True}
+
+    def notices(self):
+        return [object()]              # JSON にできない返事
 
     def wait(self, tid, timeout=None, on_progress=None):
         for i in range(30):          # 3 秒まで。取り消しを見る
@@ -76,6 +85,9 @@ class FakeDriver:
                 return TurnResult(text="途中まで", html=None, extract_method="dom", seconds=0.1,
                                   conversation_url=None, complete=False, cancelled=True)
             if tid == "QUICK":
+                break
+            if tid == "STUCK":             # 取り消しを見ずに固まった
+                time.sleep(3)
                 break
             time.sleep(0.1)
         return TurnResult(text="答え", html="<p>答え</p>", extract_method="copy_html", seconds=0.5,
@@ -96,6 +108,10 @@ class _Cfg:
     def get(self, k, d=None):
         return d
 
+    def check_site_allowed(self, site):
+        if site == "not-allowed":
+            raise E.NotAllowed("許していないサイトです")
+
 
 @pytest.fixture
 def pair():
@@ -103,7 +119,8 @@ def pair():
     drv = FakeDriver()
     closed = []
     host = D.Host(_Cfg(), lambda *x, **k: None,
-                  launcher=lambda site, minimize: (drv, lambda: closed.append(site), lambda st: closed.append(st)))
+                  launcher=lambda site, minimize: (drv, lambda: closed.append(site), lambda st: closed.append(st)),
+                  build="BUILD-AT-START")
     stop = {}
 
     def run():
@@ -119,7 +136,8 @@ def pair():
 def test_hello_and_round_trip(pair):
     conn, drv, host, closed, t, stop = pair
     info = conn.request("hello")
-    assert info["proto"] == ipc.PROTO and info["build"] == ipc.build_id() and info["site"] is None
+    # 版は起動の時の値（hello のたびにディスクから計算し直さない。コードが変わったことに気付くため）
+    assert info["proto"] == ipc.PROTO and info["build"] == "BUILD-AT-START" and info["site"] is None
     assert conn.request("browser", {"site": "copilot-m365"}) == {"opened": True}
     assert conn.request("browser", {"site": "copilot-m365"}) == {"opened": False}   # 使い回す
     rd = RemoteDriver(conn)
@@ -248,3 +266,90 @@ def test_pipe_name_depends_on_root(tmp_path):
     n2 = ipc.pipe_name("S-1-5-21-1", tmp_path / "b")
     assert n1.startswith(r"\\.\pipe\llmc-S-1-5-21-1-") and n1 != n2
     assert ipc.pipe_name("S-1-5-21-1", tmp_path / "A") == ipc.pipe_name("S-1-5-21-1", tmp_path / "a")
+
+
+class PressAfter:
+    """n 回目の問い合わせから、Ctrl+C を 1 回だけ返す（本物の CtrlCAsKey と同じく、読んだら消える）。"""
+
+    def __init__(self, n, times=1):
+        self.n, self.left, self.count = n, times, 0
+
+    def pressed(self):
+        self.count += 1
+        if self.count >= self.n and self.left > 0:
+            self.left -= 1
+            return True
+        return False
+
+
+def test_ctrl_c_during_put_is_carried_to_send(pair):
+    """貼り付けの間の Ctrl+C は、常駐プロセスでは捨てられる。次の送信は頼まずに取り消す（レビューの高-1）。"""
+    conn, drv, *_ = pair
+    conn.request("browser", {"site": "s"})
+    rd = RemoteDriver(conn)
+    rd.keys = PressAfter(3)
+    assert rd.put("SLOWPUT") == " "               # 貼り付けは終わる
+    assert conn.cancel_pending
+    rec = []
+    with pytest.raises(E.Cancelled):
+        rd.send("K3P9QZ", before_click=lambda: rec.append("recorded"))
+    assert ("send", "K3P9QZ") not in drv.calls and rec == []   # 押していないし、送信も数えない
+    assert not conn.cancel_pending
+    assert rd.send("K3P9QZ") == {"by_id": True}   # 次の送信は通る
+
+
+def test_ctrl_c_after_send_is_carried_to_wait(pair):
+    conn, drv, *_ = pair
+    conn.request("browser", {"site": "s"})
+    rd = RemoteDriver(conn)
+    conn.cancel_pending = True                     # 送信を押した後に押された Ctrl+C
+    t0 = time.time()
+    res = rd.wait("SLOW")
+    assert res.cancelled and time.time() - t0 < 1.5 and not conn.cancel_pending
+
+
+def test_second_ctrl_c_stops_waiting(pair):
+    conn, drv, *_ = pair
+    conn.request("browser", {"site": "s"})
+    rd = RemoteDriver(conn)
+    rd.keys = PressAfter(2, times=2)
+    t0 = time.time()
+    with pytest.raises(E.BrowserCrashed):          # 待ちの最中にやめた。送ったかどうか分からない
+        rd.wait("STUCK")
+    assert time.time() - t0 < 1.5 and conn.lost and rd._closed
+
+
+def test_unsendable_reply_does_not_kill_daemon(pair):
+    conn, drv, host, closed, t, stop = pair
+    conn.request("browser", {"site": "s"})
+    with pytest.raises(E.DaemonError):
+        RemoteDriver(conn).notices()
+    assert RemoteDriver(conn).put("SURROGATE") == "\ud800壊れた文字"   # 対になっていないサロゲートも送れる
+    assert conn.request("hello")["proto"] == ipc.PROTO and t.is_alive()
+
+
+def test_unresponsive_browser_is_reopened(pair):
+    """利用者が Edge を閉じても、頼まれていない間は _closed が立たない。使い回す前に確かめて開き直す（高-3）。"""
+    conn, drv, host, closed, *_ = pair
+    conn.request("browser", {"site": "s"})
+    drv.responsive = lambda: False
+    assert conn.request("browser", {"site": "s"}) == {"opened": True}
+    assert closed == ["s"]
+
+
+def test_daemon_refuses_site_not_allowed(pair):
+    conn, *_ = pair
+    with pytest.raises(E.NotAllowed):
+        conn.request("browser", {"site": "not-allowed"})
+
+
+def test_lost_connection_is_remembered():
+    a, b = socket.socketpair()
+    conn = Conn(SockChannel(a))
+    b.close()
+    rd = RemoteDriver(conn)
+    with pytest.raises(E.DaemonError):
+        rd.put("x")
+    assert conn.lost and rd._closed                # Runtime はこれを見てつなぎ直す
+    with pytest.raises(E.DaemonError):
+        conn.request("hello")                      # 切れた接続は使わない

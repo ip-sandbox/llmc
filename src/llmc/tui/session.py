@@ -254,7 +254,7 @@ class Session:
         return None
 
     def show_error(self, e: E.LlmcError) -> None:
-        if isinstance(e, E.BrowserCrashed):
+        if isinstance(e, (E.BrowserCrashed, E.DaemonError)):   # 常駐プロセスを失ったときも、次の送信でつなぎ直す
             self._browser_lost()
         if isinstance(e, E.Cancelled):
             self.view.info(e.message)

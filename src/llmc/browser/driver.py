@@ -229,6 +229,7 @@ class Driver:
                 pass
         return False
 
+    @_guard("state")
     def state(self) -> str:
         """logged_in / resumable / login_page / credential / unknown（その瞬間の画面。判定は open() が時間をかけて行う）。"""
         if self._credential_asked():
@@ -241,9 +242,22 @@ class Driver:
             return "logged_in"
         return "unknown"
 
+    @_guard("state")
     def logged_in(self) -> bool:
         """使える状態か（llmc login の待ちで使う）。"""
         return self.state() == "logged_in" and not self._signin_visible()
+
+    def responsive(self) -> bool:
+        """ブラウザが生きていて、ページが応えるか（常駐プロセスが使い回す前に確かめる。spec-runtime 12.1）。
+        同期 API は、呼んでいない間に閉じられたことを知らないので、ここで一度ページに問い合わせる。"""
+        if self._closed:
+            return False
+        try:
+            self.page.evaluate("1")
+            return True
+        except Exception:  # noqa: BLE001  閉じられた・落ちた
+            self._closed = True
+            return False
 
     def pause(self, ms: int) -> None:
         """待つ（同期 API では、待ちの間もイベントを処理させるため wait_for_timeout を使う。spec-runtime 5 章）。"""

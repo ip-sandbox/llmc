@@ -23,15 +23,17 @@ def run_login(args, cfg, log) -> dict:
         except E.LoginRequired:
             pass
         rt.show_window()
-        console.err("開いた Edge のウィンドウでログインしてください。終わると自動で閉じます（Ctrl+C でやめる）")
+        console.err("開いた Edge のウィンドウでログインしてください。終わると自動で最小化に戻します（Ctrl+C でやめる）")
         t0 = time.time()
-        while time.time() - t0 < 600:
-            if keys.pressed():
-                raise E.Cancelled("ログインの待ちをやめました")
-            if drv.logged_in():
-                log("login_done", seconds=round(time.time() - t0))
-                rt.minimize()   # 常駐の形では、ウィンドウが残るので最小化に戻す
-                console.err("ログインできました")
-                return {"state": "logged_in", "site": site}
-            drv.pause(1000)
-        raise E.LoginRequired("10 分でログインが終わりませんでした")
+        try:
+            while time.time() - t0 < 600:
+                if keys.pressed():
+                    raise E.Cancelled("ログインの待ちをやめました")
+                if drv.logged_in():
+                    log("login_done", seconds=round(time.time() - t0))
+                    console.err("ログインできました")
+                    return {"state": "logged_in", "site": site}
+                drv.pause(1000)
+            raise E.LoginRequired("10 分でログインが終わりませんでした")
+        finally:
+            rt.minimize()   # 常駐の形では、取り消し・時間切れのときもウィンドウが残るので最小化に戻す

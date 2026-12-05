@@ -15,7 +15,7 @@ _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _k32.CreateJobObjectW.restype = wintypes.HANDLE
 _k32.GetCurrentProcess.restype = wintypes.HANDLE
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
-JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0800   # 常駐プロセスを、明示したときだけジョブの外で起動できるようにする（spec-runtime 12.2）
+JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0800   # 常駐プロセスを起動する一瞬だけ付ける（spec-runtime 12.2）
 JobObjectExtendedLimitInformation = 9
 LOCK_OFFSET = 1_000_000  # 中身（表示用の情報）を読めるよう、ロックはファイルの先から離れた 1 バイトにかける
 
@@ -50,8 +50,7 @@ def join_own_job() -> tuple[bool, str]:
     if not job:
         return False, f"CreateJobObject {ctypes.get_last_error()}"
     info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-    # ドライバと Edge は切り離しを頼まずに起動されるので、ジョブに入る（落ちれば一緒に終わる）
-    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
     if not _k32.SetInformationJobObject(wintypes.HANDLE(job), JobObjectExtendedLimitInformation,
                                         ctypes.byref(info), ctypes.sizeof(info)):
         return False, f"SetInformationJobObject {ctypes.get_last_error()}"
@@ -59,6 +58,39 @@ def join_own_job() -> tuple[bool, str]:
         return False, f"AssignProcessToJobObject {ctypes.get_last_error()}"
     _JOB = job
     return True, "ok"
+
+
+def _set_limits(flags: int) -> bool:
+    info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+    info.BasicLimitInformation.LimitFlags = flags
+    return bool(_k32.SetInformationJobObject(wintypes.HANDLE(_JOB), JobObjectExtendedLimitInformation,
+                                             ctypes.byref(info), ctypes.sizeof(info)))
+
+
+def spawn_outside_job(popen):
+    """`popen(extra_flags)` で子を起動し、自分用のジョブの外に出せたかを返す（spec-runtime 12.2）。
+
+    自分用のジョブには、起動の間だけ BREAKAWAY_OK を付ける（ふだんは付けない。Edge やループのコマンドの子が
+    ジョブの外へ逃げないように）。切り離しを許さない親のジョブ（タスクスケジューラなど）の中では、
+    CREATE_BREAKAWAY_FROM_JOB を付けても CreateProcess は成功し、実際にはジョブに残る（PoC-4 の H-13）ので、
+    起動の後に IsProcessInJob で確かめる。戻り値は (Popen, 外に出せたか)。"""
+    CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+    if _JOB is None:
+        p = popen(CREATE_BREAKAWAY_FROM_JOB)
+        return p, None   # 自分用のジョブが無い。確かめようがない
+    _set_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK)
+    try:
+        try:
+            p = popen(CREATE_BREAKAWAY_FROM_JOB)
+        except OSError:
+            p = popen(0)
+    finally:
+        _set_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+    inside = wintypes.BOOL()
+    _k32.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+    if not _k32.IsProcessInJob(wintypes.HANDLE(int(p._handle)), wintypes.HANDLE(_JOB), ctypes.byref(inside)):
+        return p, None
+    return p, not inside.value
 
 
 class Lock:

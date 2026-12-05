@@ -42,6 +42,8 @@ class Runtime:
 
     def browser(self, site: str, minimize: bool = True):
         """ブラウザは送信が要るときにはじめて開く（spec-runtime 2.1）。戻り値は Driver か RemoteDriver（同じ操作）。"""
+        if self._conn is not None and self._conn.lost:   # 常駐プロセスとのつながりが切れた。つなぎ直す
+            self.close()
         if self.driver is not None and not getattr(self.driver, "_closed", False):
             if self.site != site:   # 対話のセッションで共有するとき、別のサイトに送らない
                 raise UsageError(f"ブラウザは {self.site} を開いています。{site} は、このセッションの中では使えません")
@@ -54,11 +56,16 @@ class Runtime:
         if self.mode == "daemon":
             from .remote import RemoteDriver, connect
             if self._conn is None:
-                self._conn = connect(self.paths, self.log)
+                from ..io import console
+                self._conn = connect(self.paths, self.log, warn=console.err)
             r = self._conn.request("browser", {"site": site, "minimize": minimize}) or {}
             self.driver = RemoteDriver(self._conn)
             self.log("browser_open", site=site, kind="daemon", ok=bool(r.get("opened")))
         else:
+            from .remote import running
+            if running(self.paths):   # 常駐プロセスが同じプロファイルを使っている（spec-runtime 12.7）
+                raise UsageError("常駐プロセスが Edge を使っています。runtime.browser: process で使うには、"
+                                 "先に llmc browser stop で止めてください")
             from playwright.sync_api import sync_playwright
             self._pw = sync_playwright().start()
             self.ctx, page = launch(self._pw, self.paths.profile(site), minimize=minimize)

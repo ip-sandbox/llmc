@@ -47,9 +47,12 @@ class PipeKeys:
 class Host:
     """ブラウザ（Playwright・Edge・Driver）を持つ。開くのは頼まれたとき。閉じられた・落ちたら、次の頼みで開き直す。"""
 
-    def __init__(self, cfg, log, launcher=None):
+    def __init__(self, cfg, log, launcher=None, build: str | None = None):
         self.cfg, self.paths, self.log = cfg, cfg.paths, log
         self._launcher = launcher      # テスト用: (site, minimize) -> (driver, closer, window)
+        # llmc のコードの版。起動の時に 1 回だけ計算して持つ（hello のたびに計算すると、ディスクの新しいコードの
+        # 版を返してしまい、メモリの古いコードとの違いに気付けない。spec-runtime 12.3）
+        self.build = build if build is not None else build_id()
         self._pw = self.ctx = None
         self.driver = None
         self.site: str | None = None
@@ -58,8 +61,17 @@ class Host:
     def alive(self) -> bool:
         return self.driver is not None and not getattr(self.driver, "_closed", False)
 
+    def responsive(self) -> bool:
+        """使い回す前に、ブラウザが生きているかを確かめる。同期 API は、頼まれていない間は閉じたことの
+        イベントを処理しないので、`_closed` だけでは利用者が閉じたことに気付けない（spec-runtime 12.1）。"""
+        if not self.alive():
+            return False
+        check = getattr(self.driver, "responsive", None)
+        return True if check is None else bool(check())
+
     def ensure(self, site: str, minimize: bool = True) -> dict:
-        if self.alive() and self.site == site:
+        self.cfg.check_site_allowed(site)   # クライアントでも確かめているが、常駐プロセスの側でも断る
+        if self.site == site and self.responsive():
             return {"opened": False}
         self.close_browser()
         if self._launcher is not None:
@@ -160,7 +172,7 @@ def handle(host: Host, ch, msg: dict) -> tuple[dict | None, bool]:
         return None, False          # 結果を返した後に届いた取り消し。何もしない
     try:
         if op == "hello":
-            result = {"proto": PROTO, "build": build_id(), "pid": os.getpid(), "site": host.site if host.alive() else None}
+            result = {"proto": PROTO, "build": host.build, "pid": os.getpid(), "site": host.site if host.alive() else None}
         elif op == "browser":
             result = host.ensure(str(args["site"]), minimize=bool(args.get("minimize", True)))
         elif op == "window":
@@ -202,6 +214,13 @@ def serve(host: Host, ch, log) -> bool:
                 send_msg(ch, reply)
             except (ChannelClosed, OSError):
                 return stop
+            except Exception as e:  # noqa: BLE001  返事を送れない（大きすぎる、JSON にできない）。常駐プロセスは落とさない
+                log("daemon_error", code=type(e).__name__, stage="reply")
+                try:
+                    send_msg(ch, {"id": msg.get("id"), "ok": False, "error": {
+                        "code": "DaemonError", "message": f"常駐プロセスが返事を送れませんでした（{type(e).__name__}）"}})
+                except (ChannelClosed, OSError):
+                    return stop
         if stop:
             return True
 
@@ -231,6 +250,7 @@ def main() -> int:
         return 0
     idle_s = max(1, int(cfg.get("runtime.daemon_idle_min") or 120)) * 60
     host = Host(cfg, log)
+    waiting = False      # 待ちのスレッドが ConnectNamedPipe で止まっている間は、ハンドルを閉じない
     try:
         while True:
             connected = threading.Event()
@@ -245,9 +265,11 @@ def main() -> int:
                 connected.set()
 
             threading.Thread(target=wait_client, daemon=True).start()
+            waiting = True
             if not connected.wait(idle_s):
                 log("daemon_exit", kind="idle")
-                return 0
+                return 0       # ハンドルは閉じずに、プロセスの終わり（os._exit）で OS に片付けさせる
+            waiting = False
             if "error" in result:
                 log("daemon_error", code=type(result["error"]).__name__)
                 server.disconnect()
@@ -263,7 +285,8 @@ def main() -> int:
                 return 0
     finally:
         host.close_browser()
-        server.close()
+        if not waiting:
+            server.close()
 
 
 if __name__ == "__main__":
